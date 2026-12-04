@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
 ### Added
 
 - Go module and the `mcp-doctor version` command.
@@ -32,3 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `MCP_PARSE_009` (WARNING) undefined input reference.
   - `MCP_PARSE_010` (INFO) file starts with a byte order mark.
 - Decision record [0001](docs/decisions/0001-format-preserving-edits.md): how later releases will edit JSON, JSONC and TOML files without changing untouched bytes.
+
+[Unreleased]: https://github.com/alestormoody/mcp-doctor/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/alestormoody/mcp-doctor/releases/tag/v0.1.0
