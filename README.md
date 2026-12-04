@@ -17,6 +17,7 @@ MCP Doctor (https://github.com/alestormoody/mcp-doctor) is a separate project. N
 - [OS support](docs/os-support.md)
 - [Exit codes](docs/exit-codes.md)
 - [Roadmap](docs/roadmap.md)
+- [Releasing](docs/releasing.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 
