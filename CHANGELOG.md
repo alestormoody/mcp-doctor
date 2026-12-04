@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Diagnostic core: `Secret` type, `Finding`, finding-code registry and exit codes 0/1/2.
 - CI on Linux, macOS and Windows.
 - GoReleaser snapshot build.
+- Release workflow: on a `v*` tag on `main`, GitHub Release with archives for Linux, macOS and Windows, checksums, SPDX SBOMs and signed build provenance.
 - Project documentation and GitHub templates.
 - `mcp-doctor clients`: read-only discovery of MCP config files for Claude Code, Codex, Claude Desktop, Cursor and VS Code on macOS, Linux and Windows.
 - Finding codes `MCP_DISC_001` (config file cannot be read) and `MCP_DISC_002` (config location cannot be resolved), both WARNING.
