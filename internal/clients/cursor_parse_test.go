@@ -93,7 +93,7 @@ func TestCursorParseIncomplete(t *testing.T) {
 	if parseCodes(fds) != "MCP_PARSE_008,MCP_PARSE_005,MCP_PARSE_002" {
 		t.Fatalf("findings %+v", fds)
 	}
-	if fds[0].Server != "nocmd" || fds[0].Source != "/p:3:5" || fds[0].Message != "stdio server has a url but no command" {
+	if fds[0].Server != "nocmd" || fds[0].Source != "/p:3:5" || fds[0].Message != "Stdio server has a url but no command" {
 		t.Errorf("008 = %+v", fds[0])
 	}
 	if fds[1].Server != "typo" || fds[1].Message != "Unknown field(s): comand" {

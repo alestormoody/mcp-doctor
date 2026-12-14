@@ -118,7 +118,7 @@ func TestClaudeCodeParseIncomplete(t *testing.T) {
 			t.Errorf("finding %d server %q, want %q", i, fds[i].Server, name)
 		}
 	}
-	if !strings.Contains(fds[1].Message, "no transport type") || !strings.Contains(fds[2].Message, "no url") {
+	if !strings.Contains(fds[1].Message, "no transport type") || !strings.Contains(fds[2].Message, "needs a url") {
 		t.Errorf("008 messages: %q / %q", fds[1].Message, fds[2].Message)
 	}
 	// 002 positioned at the args value

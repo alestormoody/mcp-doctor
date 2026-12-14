@@ -506,13 +506,13 @@ func TestResolveTransport(t *testing.T) {
 			t.Errorf("message echoes the type: %q", msg)
 		}
 	}
-	if _, _, _, msg := resolveTransport("x", false, false, false, nil, "stdio", "http"); msg != "transport type is not one of: stdio, http" {
+	if _, _, _, msg := resolveTransport("x", false, false, false, nil, "stdio", "http"); msg != "Transport type is not one of: stdio, http" {
 		t.Errorf("unknown type msg = %q", msg)
 	}
-	if _, _, _, msg := resolveTransport("sse", false, false, false, nil, "sse"); msg != "sse server has no url" {
+	if _, _, _, msg := resolveTransport("sse", false, false, false, nil, "sse"); msg != "Transport sse needs a url" {
 		t.Errorf("no url msg = %q", msg)
 	}
-	if _, _, _, msg := resolveTransport("stdio", false, true, false, nil, "stdio"); msg != "stdio server has a url but no command" {
+	if _, _, _, msg := resolveTransport("stdio", false, true, false, nil, "stdio"); msg != "Stdio server has a url but no command" {
 		t.Errorf("stdio url msg = %q", msg)
 	}
 }
