@@ -122,7 +122,7 @@ func TestCheckResolutions(t *testing.T) {
 	want := []string{
 		"MCP_DEP_001", "MCP_DEP_002", "MCP_DEP_003", "MCP_DEP_004", "MCP_DEP_005", "MCP_DEP_006", "MCP_DEP_007", "MCP_DEP_008",
 		"MCP_ENV_001", "MCP_ENV_002", "MCP_ENV_003", "MCP_ENV_004",
-		"MCP_NET_001", "MCP_NET_002", "MCP_NET_003", "MCP_NET_004",
+		"MCP_NET_001", "MCP_NET_002", "MCP_NET_003", "MCP_NET_004", "MCP_NET_005",
 	}
 	if len(checkResolutions) != len(want) {
 		t.Errorf("checkResolutions has %d entries, want %d", len(checkResolutions), len(want))

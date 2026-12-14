@@ -27,6 +27,7 @@ never print environment values. Static checks use file metadata and variable pre
 | `MCP_NET_002` | WARNING | Endpoint refuses the connection | A direct TCP connection is refused or the endpoint is otherwise unreachable. | Check that the server is running and the port is right. |
 | `MCP_NET_003` | WARNING | Endpoint did not answer in time | DNS, TCP connection or TLS handshake does not complete within 5 seconds. | Check the network, firewall or proxy; the endpoint did not answer in time. |
 | `MCP_NET_004` | WARNING | TLS handshake with the endpoint failed | Certificate verification or another TLS handshake step fails for an `https` or `wss` endpoint. | Check the server's TLS certificate and the host name in the URL. |
+| `MCP_NET_005` | WARNING | Endpoint port is invalid | The endpoint URL has a port outside the valid range 1–65535. No connection is attempted. | Set the endpoint URL to a port between 1 and 65535. |
 
 ## Which PATH is used
 

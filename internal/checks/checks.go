@@ -64,6 +64,7 @@ var checkResolutions = map[string]string{
 	"MCP_NET_002": "Check that the server is running and the port is right.",
 	"MCP_NET_003": "Check the network, firewall or proxy; the endpoint did not answer in time.",
 	"MCP_NET_004": "Check the server's TLS certificate and the host name in the URL.",
+	"MCP_NET_005": "Set the endpoint URL to a port between 1 and 65535.",
 }
 
 func hasRef(server clients.Server, field string) bool {

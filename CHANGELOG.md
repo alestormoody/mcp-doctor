@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `MCP_NET_002` endpoint refuses the connection.
   - `MCP_NET_003` endpoint did not answer in time.
   - `MCP_NET_004` TLS handshake with the endpoint failed.
+  - `MCP_NET_005` endpoint port is invalid.
 
 ### Changed
 

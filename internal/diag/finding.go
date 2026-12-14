@@ -79,6 +79,7 @@ var registry = []CodeInfo{
 	{Code: "MCP_NET_002", Category: "network", Title: "Endpoint refuses the connection", DefaultSeverity: SeverityWarning},
 	{Code: "MCP_NET_003", Category: "network", Title: "Endpoint did not answer in time", DefaultSeverity: SeverityWarning},
 	{Code: "MCP_NET_004", Category: "network", Title: "TLS handshake with the endpoint failed", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_NET_005", Category: "network", Title: "Endpoint port is invalid", DefaultSeverity: SeverityWarning},
 }
 
 var codePattern = regexp.MustCompile(`^MCP_[A-Z]+_[0-9]{3}$`)

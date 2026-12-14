@@ -138,26 +138,43 @@ func TestEpTimeoutBound(t *testing.T) {
 }
 
 func TestEpTLSVerificationIsBounded(t *testing.T) {
-	client, peer := net.Pipe()
-	defer func() { _ = peer.Close() }()
 	release := make(chan struct{})
 	defer close(release)
+	var handshakes atomic.Int32
+	servers := make([]clients.Server, 20)
+	for i := range servers {
+		servers[i] = epServer(string(rune('a'+i)), "http", "https://host"+string(rune('a'+i))+".example")
+	}
 	start := time.Now()
 	got := Endpoints(context.Background(), Env{}, Net{
 		Timeout: 40 * time.Millisecond,
-		Dial: func(context.Context, string, string) (net.Conn, error) {
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			client, peer := net.Pipe()
+			go func() {
+				<-ctx.Done()
+				_ = peer.Close()
+			}()
 			return client, nil
 		},
 		Handshake: func(context.Context, net.Conn, string, *x509.CertPool) error {
+			handshakes.Add(1)
 			<-release // simulates a platform verifier that ignores context cancellation
 			return nil
 		},
-	}, []clients.Server{epServer("tls", "http", "https://h.example")})
+	}, servers)
 	if elapsed := time.Since(start); elapsed >= time.Second {
 		t.Fatalf("Endpoints took %s, want a bounded TLS verification", elapsed)
 	}
-	if len(got) != 1 || got[0].Code != "MCP_NET_003" {
-		t.Fatalf("Endpoints() = %+v, want MCP_NET_003", got)
+	if handshakes.Load() > 8 {
+		t.Errorf("platform verifications = %d, want at most 8", handshakes.Load())
+	}
+	if len(got) != len(servers) {
+		t.Fatalf("Endpoints() returned %d findings, want %d", len(got), len(servers))
+	}
+	for _, fd := range got {
+		if fd.Code != "MCP_NET_003" {
+			t.Fatalf("Endpoints() = %+v, want only MCP_NET_003", got)
+		}
 	}
 }
 
@@ -165,10 +182,23 @@ func TestEpInvalidPortSkipped(t *testing.T) {
 	for _, rawURL := range []string{"http://h.example:0", "https://h.example:65536"} {
 		t.Run(rawURL, func(t *testing.T) {
 			targets, uses := endpointTargets([]clients.Server{epServer("bad-port", "http", rawURL)})
-			if len(targets) != 0 || len(uses) != 0 {
-				t.Fatalf("endpointTargets(%q) = %v, %v; want skipped", rawURL, targets, uses)
+			if len(targets) != 0 || len(uses) != 1 || uses[0].target != -1 {
+				t.Fatalf("endpointTargets(%q) = %v, %v; want invalid use", rawURL, targets, uses)
+			}
+			got := Endpoints(context.Background(), Env{}, Net{}, []clients.Server{epServer("bad-port", "http", rawURL)})
+			if len(got) != 1 || got[0].Code != "MCP_NET_005" {
+				t.Fatalf("Endpoints(%q) = %+v, want MCP_NET_005", rawURL, got)
 			}
 		})
+	}
+}
+
+func TestEpScopedIPv6Host(t *testing.T) {
+	if got := normalizeEndpointHost("FE80::1%LAN0"); got != "fe80::1%LAN0" {
+		t.Errorf("normalizeEndpointHost = %q", got)
+	}
+	if got := tlsEndpointHost("fe80::1%LAN0"); got != "fe80::1" {
+		t.Errorf("tlsEndpointHost = %q", got)
 	}
 }
 

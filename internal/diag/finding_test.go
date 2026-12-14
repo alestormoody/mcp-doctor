@@ -137,6 +137,7 @@ func TestCheckCodes(t *testing.T) {
 		{"MCP_NET_002", "network", "Endpoint refuses the connection", SeverityWarning},
 		{"MCP_NET_003", "network", "Endpoint did not answer in time", SeverityWarning},
 		{"MCP_NET_004", "network", "TLS handshake with the endpoint failed", SeverityWarning},
+		{"MCP_NET_005", "network", "Endpoint port is invalid", SeverityWarning},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code, func(t *testing.T) {
