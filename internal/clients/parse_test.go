@@ -347,6 +347,18 @@ func TestOpenJSON(t *testing.T) {
 	if fd.Code != "MCP_PARSE_002" || fd.Source != "/p:2:4" || fd.Message != "Invalid structure: "+config.MsgType {
 		t.Errorf("type problem: %+v", fd)
 	}
+	for _, tt := range []struct {
+		message string
+		want    string
+	}{
+		{config.MsgSyntax, "Syntax error"},
+		{config.MsgEOF, "Syntax error: unexpected end of file"},
+	} {
+		fd := problemFinding("test", f, config.Problem{Kind: config.KindSyntax, Line: 1, Col: 1, Message: tt.message})
+		if fd.Message != tt.want {
+			t.Errorf("problemFinding(%q).Message = %q, want %q", tt.message, fd.Message, tt.want)
+		}
+	}
 }
 
 func TestJSONEntries(t *testing.T) {

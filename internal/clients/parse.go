@@ -178,6 +178,9 @@ func problemFinding(client string, f File, p config.Problem) diag.Finding {
 	code, msg := "MCP_PARSE_001", "Syntax error: "+p.Message
 	switch p.Kind {
 	case config.KindSyntax:
+		if p.Message == config.MsgSyntax {
+			msg = "Syntax error"
+		}
 	case config.KindType:
 		code, msg = "MCP_PARSE_002", "Invalid structure: "+p.Message
 	case config.KindDuplicate:
