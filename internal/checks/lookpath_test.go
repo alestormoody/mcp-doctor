@@ -18,6 +18,7 @@ func TestLookPath(t *testing.T) {
 		{"linux non executable", "linux", "npx", "/a", "", map[string]string{"/a/npx": "file"}, "/a/npx", lookNotExecutable},
 		{"linux directory", "linux", "npx", "/a", "", map[string]string{"/a/npx": "dir"}, "/a/npx", lookNotExecutable},
 		{"linux relative path", "linux", "npx", "rel:/b", "", nil, "", lookRelativeOnly},
+		{"linux relative path beats non executable", "linux", "npx", "/a:rel", "", map[string]string{"/a/npx": "file"}, "", lookRelativeOnly},
 		{"linux empty entry", "linux", "npx", ":/b", "", nil, "", lookRelativeOnly},
 		{"linux ignores relative entry", "linux", "npx", "rel:/b", "", map[string]string{"rel/npx": "exe"}, "", lookRelativeOnly},
 		{"linux not found", "linux", "npx", "/b", "", nil, "", lookNotFound},
@@ -35,7 +36,9 @@ func TestLookPath(t *testing.T) {
 		{"windows existing extension first", "windows", "tool.exe", `C:\n`, ".cmd", map[string]string{`C:\n\tool.exe`: "file", `C:\n\tool.exe.cmd`: "file"}, `C:\n\tool.exe`, lookFound},
 		{"windows existing extension plus pathext", "windows", "tool.exe", `C:\n`, ".cmd", map[string]string{`C:\n\tool.exe.cmd`: "file"}, `C:\n\tool.exe.cmd`, lookFound},
 		{"windows quoted path with semicolon", "windows", "tool", `"C:\Program Files;Tools";D:\m`, ".exe", map[string]string{`C:\Program Files;Tools\tool.exe`: "file"}, `C:\Program Files;Tools\tool.exe`, lookFound},
+		{"windows store alias beats later executable", "windows", "python", `C:\Users\u\Microsoft\WindowsApps;C:\Python`, ".exe", map[string]string{`C:\Users\u\Microsoft\WindowsApps\python.exe`: "alias", `C:\Python\python.exe`: "file"}, `C:\Users\u\Microsoft\WindowsApps\python.exe`, lookStoreAlias},
 		{"windows explicit ignores pathext", "windows", `C:\x\tool.exe`, "", ".cmd", map[string]string{`C:\x\tool.exe`: "file"}, `C:\x\tool.exe`, lookFound},
+		{"windows extended local path", "windows", `\\?\C:\x\tool.exe`, "", ".cmd", map[string]string{`\\?\C:\x\tool.exe`: "file"}, `\\?\C:\x\tool.exe`, lookFound},
 		{"windows explicit adds pathext", "windows", `C:\x\tool`, "", ".bat", map[string]string{`C:\x\tool.bat`: "file"}, `C:\x\tool.bat`, lookFound},
 		{"windows explicit skips directory candidate", "windows", `C:\x\tool`, "", ".com;.exe", map[string]string{`C:\x\tool.com`: "dir", `C:\x\tool.exe`: "file"}, `C:\x\tool.exe`, lookFound},
 		{"windows explicit directory", "windows", `C:\x\dir`, "", "", map[string]string{`C:\x\dir`: "dir"}, `C:\x\dir`, lookNotExecutable},
@@ -65,6 +68,7 @@ func TestLookPathSkipsNetworkPaths(t *testing.T) {
 		{"explicit UNC", `\\server\share\tool.exe`, ""},
 		{"UNC PATH", "tool", `\\server\share`},
 		{"forward slash UNC PATH", "tool", `//server/share`},
+		{"extended UNC", `\\?\UNC\server\share\tool.exe`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, result := lookPath(env, tc.command, tc.path, ".exe"); result != lookSkipped {

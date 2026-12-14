@@ -29,6 +29,7 @@ func TestCmdFindings(t *testing.T) {
 		{name: "file not executable", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, files: map[string]string{"/b/mcpd-x": "file"}, want: []string{"MCP_DEP_002"}},
 		{name: "directory not executable", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, files: map[string]string{"/b/mcpd-x": "dir"}, want: []string{"MCP_DEP_002"}, contains: []string{"directory"}},
 		{name: "relative PATH uncertain", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "rel:/b"}, want: []string{"MCP_DEP_008"}},
+		{name: "relative PATH beats non executable", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "/a:rel"}, files: map[string]string{"/a/mcpd-x": "file"}, want: []string{"MCP_DEP_008"}},
 		{name: "absolute broken", goos: "linux", client: "codex", command: "/opt/x", files: map[string]string{"/opt/x": "broken"}, want: []string{"MCP_DEP_001"}, contains: []string{"broken link"}},
 		{name: "absolute not executable", goos: "linux", client: "codex", command: "/opt/x", files: map[string]string{"/opt/x": "file"}, want: []string{"MCP_DEP_002"}},
 		{name: "desktop shell only", goos: "darwin", client: "claude-desktop", command: "npx", vars: map[string]string{"PATH": "/opt/homebrew/bin"}, files: map[string]string{"/opt/homebrew/bin/npx": "exe"}, want: []string{"MCP_DEP_003"}, contains: []string{"/opt/homebrew/bin/npx", "/usr/bin:/bin:/usr/sbin:/sbin"}},
@@ -46,6 +47,10 @@ func TestCmdFindings(t *testing.T) {
 		{name: "codex darwin shell", goos: "darwin", client: "codex", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, files: map[string]string{"/b/mcpd-x": "exe"}},
 		{name: "windows path", goos: "windows", client: "vscode", command: "npx", vars: map[string]string{"PATH": `C:\n`}, files: map[string]string{`C:\n\npx.cmd`: "file"}},
 		{name: "windows env Path", goos: "windows", client: "vscode", command: "mcpd-x", vars: map[string]string{"PATH": `C:\shell`}, files: map[string]string{`C:\n\mcpd-x.exe`: "file"}, mutate: func(s *clients.Server) { s.Env = map[string]diag.Secret{"Path": diag.NewSecret(`C:\n`)} }},
+		{name: "windows exact PATH wins duplicate casing", goos: "windows", client: "vscode", command: "mcpd-x", files: map[string]string{`C:\good\mcpd-x.exe`: "file"}, mutate: func(s *clients.Server) {
+			s.Env = map[string]diag.Secret{"Path": diag.NewSecret(`C:\bad`), "PATH": diag.NewSecret(`C:\good`)}
+		}},
+		{name: "windows store alias wins before real python", goos: "windows", client: "vscode", command: "python", vars: map[string]string{"PATH": `C:\Users\u\Microsoft\WindowsApps;C:\Python`}, files: map[string]string{`C:\Users\u\Microsoft\WindowsApps\python.exe`: "alias", `C:\Python\python.exe`: "file"}, want: []string{"MCP_DEP_006"}},
 		{name: "windows UNC command skipped", goos: "windows", client: "vscode", command: `\\server\share\tool.exe`},
 		{name: "windows UNC PATH skipped", goos: "windows", client: "vscode", command: "tool", vars: map[string]string{"PATH": `\\server\share`}},
 		{name: "relative no cwd", goos: "linux", client: "codex", command: "./bin/x", want: []string{"MCP_DEP_005"}},
@@ -157,7 +162,7 @@ func TestCmdCompanion(t *testing.T) {
 		{name: "desktop absolute npx gui path", goos: "darwin", client: "claude-desktop", command: "/opt/npx", vars: map[string]string{"PATH": "/shell"}, files: map[string]string{"/opt/npx": "exe"}, want: []string{"MCP_DEP_004"}},
 		{name: "desktop absolute npx env node", goos: "darwin", client: "claude-desktop", command: "/opt/npx", files: map[string]string{"/opt/npx": "exe", "/node/bin/node": "exe"}, mutate: func(s *clients.Server) { s.Env = map[string]diag.Secret{"PATH": diag.NewSecret("/node/bin")} }},
 		{name: "windows npx no companion", goos: "windows", client: "vscode", command: "npx", vars: map[string]string{"PATH": `C:\n`}, files: map[string]string{`C:\n\npx.cmd`: "file"}},
-		{name: "relative node uncertain", goos: "linux", client: "codex", command: "/opt/npx", vars: map[string]string{"PATH": "rel"}, files: map[string]string{"/opt/npx": "exe"}, want: []string{"MCP_DEP_008"}},
+		{name: "relative node uncertain", goos: "linux", client: "codex", command: "/opt/npx", vars: map[string]string{"PATH": "/a:rel"}, files: map[string]string{"/opt/npx": "exe", "/a/node": "file"}, want: []string{"MCP_DEP_008"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

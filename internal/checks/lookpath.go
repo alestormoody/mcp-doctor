@@ -15,6 +15,7 @@ const (
 	lookNotExecutable
 	lookRelativeOnly
 	lookSkipped
+	lookStoreAlias
 )
 
 func lookPath(env Env, name, pathList, pathext string) (string, lookResult) {
@@ -37,6 +38,8 @@ func lookPath(env Env, name, pathList, pathext string) (string, lookResult) {
 			switch result {
 			case lookFound:
 				return candidate, lookFound
+			case lookStoreAlias:
+				return candidate, lookStoreAlias
 			case lookNotExecutable:
 				if firstNonExecutable == "" {
 					firstNonExecutable = candidate
@@ -47,21 +50,21 @@ func lookPath(env Env, name, pathList, pathext string) (string, lookResult) {
 			}
 		}
 	}
-	if firstNonExecutable != "" {
-		return firstNonExecutable, lookNotExecutable
-	}
 	if relative {
 		return "", lookRelativeOnly
 	}
 	if skipped {
 		return "", lookSkipped
 	}
+	if firstNonExecutable != "" {
+		return firstNonExecutable, lookNotExecutable
+	}
 	return "", lookNotFound
 }
 
 func lookExplicit(env Env, name, pathext string) (string, lookResult) {
 	result := inspectPath(env, name)
-	if env.GOOS != "windows" || result == lookFound || result == lookSkipped || hasExtension(name) {
+	if env.GOOS != "windows" || result == lookFound || result == lookSkipped || result == lookStoreAlias || hasExtension(name) {
 		return name, result
 	}
 	firstNonExecutable := ""
@@ -71,7 +74,7 @@ func lookExplicit(env Env, name, pathext string) (string, lookResult) {
 	for _, ext := range pathExts(pathext) {
 		candidate := name + ext
 		candidateResult := inspectPath(env, candidate)
-		if candidateResult == lookFound || candidateResult == lookSkipped {
+		if candidateResult == lookFound || candidateResult == lookSkipped || candidateResult == lookStoreAlias {
 			return candidate, candidateResult
 		}
 		if candidateResult == lookNotExecutable && firstNonExecutable == "" {
@@ -104,6 +107,9 @@ func inspectPath(env Env, path string) lookResult {
 	}
 	info, err := env.Stat(path)
 	if err == nil {
+		if env.GOOS == "windows" && isWindowsStoreAlias(path) && !info.Mode().IsRegular() {
+			return lookStoreAlias
+		}
 		if !info.Mode().IsRegular() || env.GOOS != "windows" && !env.Executable(path) {
 			return lookNotExecutable
 		}
@@ -138,7 +144,20 @@ func splitPathList(goos, value string) []string {
 }
 
 func isNetworkPath(path string) bool {
-	return strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//")
+	normalized := strings.ReplaceAll(path, "/", `\`)
+	lower := strings.ToLower(normalized)
+	if strings.HasPrefix(lower, `\\?\unc\`) {
+		return true
+	}
+	if strings.HasPrefix(lower, `\\?\`) && len(normalized) >= 7 && normalized[5] == ':' && normalized[6] == '\\' {
+		return false
+	}
+	return strings.HasPrefix(normalized, `\\`)
+}
+
+func isWindowsStoreAlias(path string) bool {
+	path = strings.ToLower(strings.ReplaceAll(path, "/", `\`))
+	return strings.Contains(path, `\microsoft\windowsapps\`)
 }
 
 func isAbs(goos, path string) bool {

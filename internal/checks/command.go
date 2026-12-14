@@ -101,14 +101,18 @@ func cwdRelativeWindows(command string) bool {
 }
 
 func clientPATH(env Env, server clients.Server) (path string, fromEnv, gui bool) {
-	for key, value := range server.Env {
-		if key != "PATH" && (env.GOOS != "windows" || !strings.EqualFold(key, "PATH")) {
-			continue
+	pathKey := ""
+	if _, ok := server.Env["PATH"]; ok {
+		pathKey = "PATH"
+	} else if env.GOOS == "windows" {
+		for key := range server.Env {
+			if strings.EqualFold(key, "PATH") && (pathKey == "" || key < pathKey) {
+				pathKey = key
+			}
 		}
-		if hasRef(server, "env."+key) {
-			continue
-		}
-		return value.Reveal(), true, false
+	}
+	if pathKey != "" && !hasRef(server, "env."+pathKey) {
+		return server.Env[pathKey].Reveal(), true, false
 	}
 	if env.GOOS == "darwin" && server.Source.Client == "claude-desktop" {
 		return guiPATH, false, true
@@ -131,6 +135,13 @@ func commandResultFinding(env Env, server clients.Server, resolved string, resul
 		return nil
 	case lookSkipped:
 		return nil
+	case lookStoreAlias:
+		if hint.storeAlias {
+			message := fmt.Sprintf("Command %q resolves to a Windows Store app execution alias", server.Command)
+			return []diag.Finding{checkFinding("MCP_DEP_006", server, message, "")}
+		}
+		message := fmt.Sprintf("Command %q is not executable", server.Command)
+		return []diag.Finding{checkFinding("MCP_DEP_002", server, message, "")}
 	case lookNotFound:
 		message := fmt.Sprintf("Command %q not found on %s's PATH", server.Command, client)
 		if fromEnv {
@@ -179,9 +190,4 @@ func companionFindings(env Env, server clients.Server, resolved, pathList string
 		}
 	}
 	return nil
-}
-
-func isWindowsStoreAlias(path string) bool {
-	path = strings.ToLower(strings.ReplaceAll(path, "/", `\`))
-	return strings.Contains(path, `\microsoft\windowsapps\`)
 }
