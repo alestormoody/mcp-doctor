@@ -59,9 +59,9 @@ func commandFindings(env Env, server clients.Server) []diag.Finding {
 	hint := runtimeHintFor(env.GOOS, server.Command)
 	if gui && (result == lookNotFound || result == lookRelativeOnly) {
 		shellPATH, _ := env.LookupEnv("PATH")
-		if shellResolved, shellResult := lookPath(env, command, shellPATH, pathext); shellResult == lookFound {
-			message := fmt.Sprintf("%s is found at %s in your shell, but %s starts servers with PATH %s",
-				commandLabel(server.Command), shellResolved, clientName(server.Source.Client), guiPATH)
+		if _, shellResult := lookPath(env, command, shellPATH, pathext); shellResult == lookFound {
+			message := fmt.Sprintf("%s is available on your shell PATH, but %s starts servers with PATH %s",
+				commandLabel(server.Command), clientName(server.Source.Client), guiPATH)
 			resolution := checkResolutions["MCP_DEP_003"]
 			if hint.needsNode {
 				resolution += " Or set PATH in the server's env to include node's directory."
