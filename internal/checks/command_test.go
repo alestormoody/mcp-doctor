@@ -46,12 +46,17 @@ func TestCmdFindings(t *testing.T) {
 		{name: "codex darwin shell", goos: "darwin", client: "codex", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, files: map[string]string{"/b/mcpd-x": "exe"}},
 		{name: "windows path", goos: "windows", client: "vscode", command: "npx", vars: map[string]string{"PATH": `C:\n`}, files: map[string]string{`C:\n\npx.cmd`: "file"}},
 		{name: "windows env Path", goos: "windows", client: "vscode", command: "mcpd-x", vars: map[string]string{"PATH": `C:\shell`}, files: map[string]string{`C:\n\mcpd-x.exe`: "file"}, mutate: func(s *clients.Server) { s.Env = map[string]diag.Secret{"Path": diag.NewSecret(`C:\n`)} }},
+		{name: "windows UNC command skipped", goos: "windows", client: "vscode", command: `\\server\share\tool.exe`},
+		{name: "windows UNC PATH skipped", goos: "windows", client: "vscode", command: "tool", vars: map[string]string{"PATH": `\\server\share`}},
 		{name: "relative no cwd", goos: "linux", client: "codex", command: "./bin/x", want: []string{"MCP_DEP_005"}},
 		{name: "tilde relative", goos: "linux", client: "codex", command: "~/x", want: []string{"MCP_DEP_005"}, contains: []string{`"~"`}},
 		{name: "relative usable cwd", goos: "linux", client: "codex", command: "./bin/x", files: map[string]string{"/w": "dir", "/w/./bin/x": "exe"}, mutate: func(s *clients.Server) { s.Cwd = "/w" }},
 		{name: "relative absent from cwd", goos: "linux", client: "codex", command: "./bin/x", files: map[string]string{"/w": "dir"}, mutate: func(s *clients.Server) { s.Cwd = "/w" }, want: []string{"MCP_DEP_001"}},
+		{name: "windows rooted relative not joined to cwd", goos: "windows", client: "codex", command: `\tools\x.exe`, files: map[string]string{`C:\w`: "dir"}, mutate: func(s *clients.Server) { s.Cwd = `C:\w` }, want: []string{"MCP_DEP_005"}},
+		{name: "windows drive relative not joined to cwd", goos: "windows", client: "codex", command: `D:x.exe`, files: map[string]string{`C:\w`: "dir"}, mutate: func(s *clients.Server) { s.Cwd = `C:\w` }, want: []string{"MCP_DEP_005"}},
 		{name: "cwd missing", goos: "linux", client: "codex", mutate: func(s *clients.Server) { s.Cwd = "/missing" }, want: []string{"MCP_DEP_007"}, contains: []string{"does not exist"}},
 		{name: "cwd is file", goos: "linux", client: "codex", files: map[string]string{"/f": "file"}, mutate: func(s *clients.Server) { s.Cwd = "/f" }, want: []string{"MCP_DEP_007"}, contains: []string{"not a directory"}},
+		{name: "windows UNC cwd skipped", goos: "windows", client: "codex", mutate: func(s *clients.Server) { s.Cwd = `\\server\share` }},
 		{name: "relative cwd ignored", goos: "linux", client: "codex", mutate: func(s *clients.Server) { s.Cwd = "w" }},
 		{name: "referenced cwd ignored", goos: "linux", client: "codex", mutate: func(s *clients.Server) { s.Cwd = "/missing"; s.Refs = []clients.VarRef{{Field: "cwd"}} }},
 		{name: "referenced command ignored", goos: "linux", client: "codex", command: "mcpd-x", mutate: func(s *clients.Server) { s.Refs = []clients.VarRef{{Field: "command"}} }},
@@ -152,6 +157,7 @@ func TestCmdCompanion(t *testing.T) {
 		{name: "desktop absolute npx gui path", goos: "darwin", client: "claude-desktop", command: "/opt/npx", vars: map[string]string{"PATH": "/shell"}, files: map[string]string{"/opt/npx": "exe"}, want: []string{"MCP_DEP_004"}},
 		{name: "desktop absolute npx env node", goos: "darwin", client: "claude-desktop", command: "/opt/npx", files: map[string]string{"/opt/npx": "exe", "/node/bin/node": "exe"}, mutate: func(s *clients.Server) { s.Env = map[string]diag.Secret{"PATH": diag.NewSecret("/node/bin")} }},
 		{name: "windows npx no companion", goos: "windows", client: "vscode", command: "npx", vars: map[string]string{"PATH": `C:\n`}, files: map[string]string{`C:\n\npx.cmd`: "file"}},
+		{name: "relative node uncertain", goos: "linux", client: "codex", command: "/opt/npx", vars: map[string]string{"PATH": "rel"}, files: map[string]string{"/opt/npx": "exe"}, want: []string{"MCP_DEP_008"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -171,16 +177,20 @@ func TestCmdStoreAlias(t *testing.T) {
 	tests := []struct {
 		name string
 		path string
+		kind string
 		want []string
 	}{
-		{"store alias", `C:\Users\u\AppData\Local\Microsoft\WindowsApps\python.exe`, []string{"MCP_DEP_006"}},
-		{"regular python", `C:\Python312\python.exe`, nil},
+		{"store alias", `C:\Users\u\AppData\Local\Microsoft\WindowsApps\python.exe`, "alias", []string{"MCP_DEP_006"}},
+		{"regular python", `C:\Python312\python.exe`, "file", nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := commandFindings(fakeEnv("windows", map[string]string{"PATH": `C:\bin`}, map[string]string{tc.path: "file"}), srv("vscode", "docs", "stdio", tc.path))
+			got := commandFindings(fakeEnv("windows", map[string]string{"PATH": `C:\bin`}, map[string]string{tc.path: tc.kind}), srv("vscode", "docs", "stdio", tc.path))
 			if !slices.Equal(codesOf(got), tc.want) {
 				t.Fatalf("findings = %+v, want %v", got, tc.want)
+			}
+			if len(got) > 0 && strings.Contains(got[0].Message, tc.path) {
+				t.Fatalf("finding exposes configured path: %q", got[0].Message)
 			}
 		})
 	}

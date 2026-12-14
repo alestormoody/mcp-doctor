@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"io/fs"
 	"runtime"
 	"testing"
 )
@@ -33,8 +34,10 @@ func TestLookPath(t *testing.T) {
 		{"windows extension gains dot", "windows", "tool", `C:\n`, "exe", map[string]string{`C:\n\tool.exe`: "file"}, `C:\n\tool.exe`, lookFound},
 		{"windows existing extension first", "windows", "tool.exe", `C:\n`, ".cmd", map[string]string{`C:\n\tool.exe`: "file", `C:\n\tool.exe.cmd`: "file"}, `C:\n\tool.exe`, lookFound},
 		{"windows existing extension plus pathext", "windows", "tool.exe", `C:\n`, ".cmd", map[string]string{`C:\n\tool.exe.cmd`: "file"}, `C:\n\tool.exe.cmd`, lookFound},
+		{"windows quoted path with semicolon", "windows", "tool", `"C:\Program Files;Tools";D:\m`, ".exe", map[string]string{`C:\Program Files;Tools\tool.exe`: "file"}, `C:\Program Files;Tools\tool.exe`, lookFound},
 		{"windows explicit ignores pathext", "windows", `C:\x\tool.exe`, "", ".cmd", map[string]string{`C:\x\tool.exe`: "file"}, `C:\x\tool.exe`, lookFound},
 		{"windows explicit adds pathext", "windows", `C:\x\tool`, "", ".bat", map[string]string{`C:\x\tool.bat`: "file"}, `C:\x\tool.bat`, lookFound},
+		{"windows explicit skips directory candidate", "windows", `C:\x\tool`, "", ".com;.exe", map[string]string{`C:\x\tool.com`: "dir", `C:\x\tool.exe`: "file"}, `C:\x\tool.exe`, lookFound},
 		{"windows explicit directory", "windows", `C:\x\dir`, "", "", map[string]string{`C:\x\dir`: "dir"}, `C:\x\dir`, lookNotExecutable},
 		{"windows relative path", "windows", "tool", `rel;C:\n`, "", nil, "", lookRelativeOnly},
 		{"windows drive relative path", "windows", "tool", `C:x`, "", nil, "", lookRelativeOnly},
@@ -45,6 +48,27 @@ func TestLookPath(t *testing.T) {
 			gotPath, gotResult := lookPath(fakeEnv(tc.goos, nil, tc.files), tc.command, tc.path, tc.pathext)
 			if gotPath != tc.wantPath || gotResult != tc.wantResult {
 				t.Errorf("lookPath(%q, %q, %q) = %q, %v; want %q, %v", tc.command, tc.path, tc.pathext, gotPath, gotResult, tc.wantPath, tc.wantResult)
+			}
+		})
+	}
+}
+
+func TestLookPathSkipsNetworkPaths(t *testing.T) {
+	env := Env{GOOS: "windows", Stat: func(string) (fs.FileInfo, error) {
+		panic("Stat called for a network path")
+	}, Lstat: func(string) (fs.FileInfo, error) {
+		panic("Lstat called for a network path")
+	}}
+	for _, tc := range []struct {
+		name, command, path string
+	}{
+		{"explicit UNC", `\\server\share\tool.exe`, ""},
+		{"UNC PATH", "tool", `\\server\share`},
+		{"forward slash UNC PATH", "tool", `//server/share`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, result := lookPath(env, tc.command, tc.path, ".exe"); result != lookSkipped {
+				t.Fatalf("lookPath result = %v, want skipped", result)
 			}
 		})
 	}

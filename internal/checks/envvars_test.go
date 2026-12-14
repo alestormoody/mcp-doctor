@@ -40,6 +40,7 @@ func TestEnvvRefs(t *testing.T) {
 		{name: "codex set", client: "codex", refs: []clients.VarRef{ref("bearer_token_env_var", "env", "T", false)}, vars: map[string]string{"T": "CANARY-VAL-1"}},
 		{name: "non env kinds", client: "vscode", refs: []clients.VarRef{ref("a", "input", "A", false), ref("b", "workspace", "B", false), ref("c", "userHome", "C", false), ref("d", "other", "D", false)}},
 		{name: "duplicate name", client: "claude-code", refs: []clients.VarRef{ref("headers.A", "env", "T", false), ref("url", "env", "T", false)}, wantCodes: []string{"MCP_ENV_001"}, wantSev: []diag.Severity{diag.SeverityError}, wantText: []string{"headers.A"}, forbidText: []string{"referenced in url"}},
+		{name: "required reference wins over forwarding", client: "codex", refs: []clients.VarRef{ref("env_vars[0]", "env", "TOKEN", false), ref("bearer_token_env_var", "env", "TOKEN", false)}, wantCodes: []string{"MCP_ENV_001"}, wantSev: []diag.Severity{diag.SeverityError}, wantText: []string{"bearer_token_env_var"}, forbidText: []string{"env_vars[0]"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -118,6 +119,7 @@ func TestEnvvEnvFile(t *testing.T) {
 		{name: "relative", goos: "linux", path: ".env"},
 		{name: "variable reference", goos: "linux", path: "/p/.env", refs: []clients.VarRef{{Field: "envFile", Kind: "env", Name: "ENV_FILE", HasDefault: true}}},
 		{name: "windows missing", goos: "windows", path: `C:\p\.env`, wantCode: "MCP_ENV_003", wantText: `envFile C:\p\.env does not exist`},
+		{name: "windows UNC skipped", goos: "windows", path: `\\server\share\.env`},
 		{name: "windows slash path is not absolute", goos: "windows", path: "/p/.env"},
 	}
 	for _, tc := range tests {

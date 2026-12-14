@@ -43,7 +43,7 @@ func fakeEnv(goos string, vars map[string]string, files map[string]string) Env {
 			return nil, fs.ErrNotExist
 		}
 		return fakeInfo{name: filepath.Base(path), dir: kind == "dir", mode: map[string]fs.FileMode{
-			"file": 0o644, "exe": 0o755, "dir": fs.ModeDir | 0o755, "broken": fs.ModeSymlink,
+			"file": 0o644, "exe": 0o755, "dir": fs.ModeDir | 0o755, "broken": fs.ModeSymlink, "alias": fs.ModeIrregular,
 		}[kind]}, nil
 	}
 	return Env{

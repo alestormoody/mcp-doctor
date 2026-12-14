@@ -12,7 +12,8 @@ import (
 
 func envFindings(env Env, server clients.Server) []diag.Finding {
 	var findings []diag.Finding
-	if server.EnvFile != "" && !hasRef(server, "envFile") && isAbs(env.GOOS, server.EnvFile) {
+	if server.EnvFile != "" && !hasRef(server, "envFile") && isAbs(env.GOOS, server.EnvFile) &&
+		(env.GOOS != "windows" || !isNetworkPath(server.EnvFile)) {
 		info, err := env.Stat(server.EnvFile)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -24,13 +25,23 @@ func envFindings(env Env, server clients.Server) []diag.Finding {
 		}
 	}
 
-	seen := make(map[string]bool)
+	var refs []clients.VarRef
+	seen := make(map[string]int)
 	for _, ref := range server.Refs {
-		if ref.Kind != "env" || ref.HasDefault || seen[ref.Name] {
+		if ref.Kind != "env" || ref.HasDefault {
 			continue
 		}
-		seen[ref.Name] = true
+		if i, ok := seen[ref.Name]; ok {
+			if strings.HasPrefix(refs[i].Field, "env_vars[") && !strings.HasPrefix(ref.Field, "env_vars[") {
+				refs[i] = ref
+			}
+			continue
+		}
+		seen[ref.Name] = len(refs)
+		refs = append(refs, ref)
+	}
 
+	for _, ref := range refs {
 		_, set := env.LookupEnv(ref.Name)
 		if !set {
 			code := "MCP_ENV_001"

@@ -14,6 +14,7 @@ const (
 	lookBrokenLink
 	lookNotExecutable
 	lookRelativeOnly
+	lookSkipped
 )
 
 func lookPath(env Env, name, pathList, pathext string) (string, lookResult) {
@@ -23,13 +24,10 @@ func lookPath(env Env, name, pathList, pathext string) (string, lookResult) {
 	if pathList == "" {
 		return "", lookNotFound
 	}
-	separator := ":"
-	if env.GOOS == "windows" {
-		separator = ";"
-	}
 	var firstNonExecutable string
 	relative := false
-	for _, dir := range strings.Split(pathList, separator) {
+	skipped := false
+	for _, dir := range splitPathList(env.GOOS, pathList) {
 		if dir == "" || !isAbs(env.GOOS, dir) {
 			relative = true
 			continue
@@ -43,6 +41,8 @@ func lookPath(env Env, name, pathList, pathext string) (string, lookResult) {
 				if firstNonExecutable == "" {
 					firstNonExecutable = candidate
 				}
+			case lookSkipped:
+				skipped = true
 			case lookNotFound, lookBrokenLink, lookRelativeOnly:
 			}
 		}
@@ -53,20 +53,33 @@ func lookPath(env Env, name, pathList, pathext string) (string, lookResult) {
 	if relative {
 		return "", lookRelativeOnly
 	}
+	if skipped {
+		return "", lookSkipped
+	}
 	return "", lookNotFound
 }
 
 func lookExplicit(env Env, name, pathext string) (string, lookResult) {
 	result := inspectPath(env, name)
-	if env.GOOS != "windows" || result == lookFound || result == lookNotExecutable || hasExtension(name) {
+	if env.GOOS != "windows" || result == lookFound || result == lookSkipped || hasExtension(name) {
 		return name, result
+	}
+	firstNonExecutable := ""
+	if result == lookNotExecutable {
+		firstNonExecutable = name
 	}
 	for _, ext := range pathExts(pathext) {
 		candidate := name + ext
 		candidateResult := inspectPath(env, candidate)
-		if candidateResult == lookFound || candidateResult == lookNotExecutable {
+		if candidateResult == lookFound || candidateResult == lookSkipped {
 			return candidate, candidateResult
 		}
+		if candidateResult == lookNotExecutable && firstNonExecutable == "" {
+			firstNonExecutable = candidate
+		}
+	}
+	if firstNonExecutable != "" {
+		return firstNonExecutable, lookNotExecutable
 	}
 	return name, result
 }
@@ -86,6 +99,9 @@ func searchCandidates(goos, path, pathext string) []string {
 }
 
 func inspectPath(env Env, path string) lookResult {
+	if env.GOOS == "windows" && isNetworkPath(path) {
+		return lookSkipped
+	}
 	info, err := env.Stat(path)
 	if err == nil {
 		if !info.Mode().IsRegular() || env.GOOS != "windows" && !env.Executable(path) {
@@ -99,6 +115,30 @@ func inspectPath(env Env, path string) lookResult {
 		}
 	}
 	return lookNotFound
+}
+
+func splitPathList(goos, value string) []string {
+	if goos != "windows" {
+		return strings.Split(value, ":")
+	}
+	var out []string
+	start, quoted := 0, false
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '"':
+			quoted = !quoted
+		case ';':
+			if !quoted {
+				out = append(out, strings.ReplaceAll(value[start:i], `"`, ""))
+				start = i + 1
+			}
+		}
+	}
+	return append(out, strings.ReplaceAll(value[start:], `"`, ""))
+}
+
+func isNetworkPath(path string) bool {
+	return strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//")
 }
 
 func isAbs(goos, path string) bool {

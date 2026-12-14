@@ -45,7 +45,7 @@ func commandFindings(env Env, server clients.Server) []diag.Finding {
 	pathext, _ := env.LookupEnv("PATHEXT")
 	command := server.Command
 	if hasSep(env.GOOS, command) && !isAbs(env.GOOS, command) {
-		if !usableCwd {
+		if !usableCwd || env.GOOS == "windows" && !cwdRelativeWindows(command) {
 			message := fmt.Sprintf("Command %q is a relative path; it depends on the client's working directory", command)
 			if strings.HasPrefix(command, "~") {
 				message += ` and "~" is not expanded without a shell`
@@ -77,7 +77,8 @@ func commandFindings(env Env, server clients.Server) []diag.Finding {
 }
 
 func cwdFindings(env Env, server clients.Server) ([]diag.Finding, bool) {
-	if server.Cwd == "" || hasRef(server, "cwd") || !isAbs(env.GOOS, server.Cwd) {
+	if server.Cwd == "" || hasRef(server, "cwd") || !isAbs(env.GOOS, server.Cwd) ||
+		env.GOOS == "windows" && isNetworkPath(server.Cwd) {
 		return nil, false
 	}
 	info, err := env.Stat(server.Cwd)
@@ -90,6 +91,13 @@ func cwdFindings(env Env, server clients.Server) ([]diag.Finding, bool) {
 		return []diag.Finding{checkFinding("MCP_DEP_007", server, message, "")}, false
 	}
 	return nil, true
+}
+
+func cwdRelativeWindows(command string) bool {
+	if strings.HasPrefix(command, `\`) || strings.HasPrefix(command, "/") {
+		return false
+	}
+	return len(command) < 2 || command[1] != ':'
 }
 
 func clientPATH(env Env, server clients.Server) (path string, fromEnv, gui bool) {
@@ -121,6 +129,8 @@ func commandResultFinding(env Env, server clients.Server, resolved string, resul
 	switch result {
 	case lookFound:
 		return nil
+	case lookSkipped:
+		return nil
 	case lookNotFound:
 		message := fmt.Sprintf("Command %q not found on %s's PATH", server.Command, client)
 		if fromEnv {
@@ -131,6 +141,10 @@ func commandResultFinding(env Env, server clients.Server, resolved string, resul
 		message := fmt.Sprintf("Command %q is a broken link", server.Command)
 		return []diag.Finding{checkFinding("MCP_DEP_001", server, message, resolution)}
 	case lookNotExecutable:
+		if env.GOOS == "windows" && hint.storeAlias && isWindowsStoreAlias(resolved) {
+			message := fmt.Sprintf("Command %q resolves to a Windows Store app execution alias", server.Command)
+			return []diag.Finding{checkFinding("MCP_DEP_006", server, message, "")}
+		}
 		message := fmt.Sprintf("Command %q is not executable", server.Command)
 		if info, err := env.Stat(resolved); err == nil && info.IsDir() {
 			message += " (it is a directory)"
@@ -150,17 +164,24 @@ func runtimeHintFor(goos, command string) runtimeHint {
 
 func companionFindings(env Env, server clients.Server, resolved, pathList string, hint runtimeHint) []diag.Finding {
 	if env.GOOS != "windows" && hint.needsNode {
-		if _, result := lookPath(env, "node", pathList, ""); result != lookFound {
+		if _, result := lookPath(env, "node", pathList, ""); result == lookRelativeOnly {
+			message := fmt.Sprintf("%q needs node, which may be found only through a relative PATH entry", server.Command)
+			return []diag.Finding{checkFinding("MCP_DEP_008", server, message, "")}
+		} else if result != lookFound && result != lookSkipped {
 			message := fmt.Sprintf("%q needs node on the PATH, and node is not found there", server.Command)
 			return []diag.Finding{checkFinding("MCP_DEP_004", server, message, "")}
 		}
 	}
 	if env.GOOS == "windows" && hint.storeAlias {
-		path := strings.ToLower(strings.ReplaceAll(resolved, "/", `\`))
-		if strings.Contains(path, `\microsoft\windowsapps\`) {
-			message := fmt.Sprintf("Command %q resolves to a Windows Store app execution alias at %s", server.Command, resolved)
+		if isWindowsStoreAlias(resolved) {
+			message := fmt.Sprintf("Command %q resolves to a Windows Store app execution alias", server.Command)
 			return []diag.Finding{checkFinding("MCP_DEP_006", server, message, "")}
 		}
 	}
 	return nil
+}
+
+func isWindowsStoreAlias(path string) bool {
+	path = strings.ToLower(strings.ReplaceAll(path, "/", `\`))
+	return strings.Contains(path, `\microsoft\windowsapps\`)
 }
