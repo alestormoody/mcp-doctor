@@ -1,6 +1,8 @@
 package checks
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -96,6 +98,75 @@ func TestEnvvRun(t *testing.T) {
 	}
 	if !equalStrings(envCodes, []string{"MCP_ENV_001"}) {
 		t.Fatalf("environment codes = %v, want [MCP_ENV_001]; findings: %+v", envCodes, got)
+	}
+}
+
+func TestEnvvEnvFile(t *testing.T) {
+	tests := []struct {
+		name     string
+		goos     string
+		path     string
+		files    map[string]string
+		refs     []clients.VarRef
+		wantCode string
+		wantText string
+	}{
+		{name: "linux missing", goos: "linux", path: "/p/.env", wantCode: "MCP_ENV_003", wantText: "envFile /p/.env does not exist"},
+		{name: "linux directory", goos: "linux", path: "/p/.env", files: map[string]string{"/p/.env": "dir"}, wantCode: "MCP_ENV_003", wantText: "envFile /p/.env is not a file"},
+		{name: "linux file", goos: "linux", path: "/p/.env", files: map[string]string{"/p/.env": "file"}},
+		{name: "relative", goos: "linux", path: ".env"},
+		{name: "variable reference", goos: "linux", path: "/p/.env", refs: []clients.VarRef{{Field: "envFile", Kind: "env", Name: "ENV_FILE", HasDefault: true}}},
+		{name: "windows missing", goos: "windows", path: `C:\p\.env`, wantCode: "MCP_ENV_003", wantText: `envFile C:\p\.env does not exist`},
+		{name: "windows slash path is not absolute", goos: "windows", path: "/p/.env"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := srv("claude-code", "docs", "stdio", "tool")
+			s.EnvFile = tc.path
+			s.Refs = tc.refs
+			got := envFindings(fakeEnv(tc.goos, nil, tc.files), s)
+			if tc.wantCode == "" {
+				if len(got) != 0 {
+					t.Fatalf("findings = %+v, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Code != tc.wantCode {
+				t.Fatalf("findings = %+v, want one %s", got, tc.wantCode)
+			}
+			if !strings.Contains(got[0].Message, tc.wantText) {
+				t.Errorf("message = %q, want text %q", got[0].Message, tc.wantText)
+			}
+			if err := got[0].Validate(); err != nil {
+				t.Errorf("invalid finding: %v", err)
+			}
+		})
+	}
+}
+
+func TestEnvvEnvFileRealFS(t *testing.T) {
+	dir := tempTree(t)
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("CANARY-FILE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := srv("claude-code", "docs", "stdio", "tool")
+	s.EnvFile = path
+	if got := envFindings(realEnv(t, nil), s); len(got) != 0 {
+		t.Fatalf("existing file findings = %+v, want none", got)
+	}
+
+	s.EnvFile = filepath.Join(dir, "missing.env")
+	got := envFindings(realEnv(t, nil), s)
+	if len(got) != 1 || got[0].Code != "MCP_ENV_003" {
+		t.Fatalf("missing file findings = %+v, want one MCP_ENV_003", got)
+	}
+	joined := got[0].Message + "\n" + got[0].Resolution
+	if strings.Contains(joined, "CANARY-FILE") {
+		t.Fatalf("finding leaked file bytes: %q", joined)
+	}
+	if !strings.Contains(got[0].Message, "missing.env") {
+		t.Errorf("message lost filename: %q", got[0].Message)
 	}
 }
 

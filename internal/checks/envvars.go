@@ -1,7 +1,9 @@
 package checks
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/alestormoody/mcp-doctor/internal/clients"
@@ -10,6 +12,18 @@ import (
 
 func envFindings(env Env, server clients.Server) []diag.Finding {
 	var findings []diag.Finding
+	if server.EnvFile != "" && !hasRef(server, "envFile") && isAbs(env.GOOS, server.EnvFile) {
+		info, err := env.Stat(server.EnvFile)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			findings = append(findings, checkFinding("MCP_ENV_003", server,
+				fmt.Sprintf("envFile %s does not exist", server.EnvFile), ""))
+		case err == nil && !info.Mode().IsRegular():
+			findings = append(findings, checkFinding("MCP_ENV_003", server,
+				fmt.Sprintf("envFile %s is not a file", server.EnvFile), ""))
+		}
+	}
+
 	seen := make(map[string]bool)
 	for _, ref := range server.Refs {
 		if ref.Kind != "env" || ref.HasDefault || seen[ref.Name] {
