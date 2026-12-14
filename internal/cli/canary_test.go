@@ -1,9 +1,14 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alestormoody/mcp-doctor/internal/checks"
 )
 
 // TestCanary puts a unique marker in every value position and in syntax-error tokens of all five clients'
@@ -11,7 +16,7 @@ import (
 func TestCanary(t *testing.T) {
 	home, cwd := withEnv(t)
 	write(t, filepath.Join(home, ".claude.json"), `{"mcpServers": {
-  "cc1": {"command": "run", "args": ["--token", "CANARYARG3"], "env": {"K": "CANARYENV1", "D": "${X:-CANARYDEF8}"}},
+	  "cc1": {"command": "run", "args": ["--token", "CANARYARG3"], "env": {"K": "CANARYENV1", "D": "${X:-CANARYDEF8}", "PATH": "/CANARYPTH10"}},
   "cc2": {"type": "http", "url": "https://u:CANARYUSR4@h.example/CANARYPATH5?q=CANARYQRY6", "headers": {"Authorization": "CANARYHDR2"}}
 }}`)
 	write(t, filepath.Join(home, ".codex", "config.toml"), `[mcp_servers.cx1]
@@ -37,8 +42,14 @@ env = { K = "CANARYENV1" }
   "vs2": {"command": "run", "args": ["CANARYARG3"], "env": {"K": "CANARYENV1"}}
 }}`)
 
-	for _, cmd := range []string{"servers", "validate"} {
-		code, out, errw := run(cmd)
+	endpointNet = func() checks.Net {
+		return checks.Net{Dial: func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.OpError{Op: "dial", Err: errors.New("connection refused")}
+		}}
+	}
+	for _, args := range [][]string{{"servers"}, {"validate"}, {"validate", "--endpoints"}} {
+		code, out, errw := run(args...)
+		cmd := strings.Join(args, " ")
 		if code != 1 {
 			t.Errorf("%s: code=%d, want 1 (two syntax errors)", cmd, code)
 		}
