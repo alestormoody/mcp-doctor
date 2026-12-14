@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Finding codes `MCP_DISC_001` (config file cannot be read) and `MCP_DISC_002` (config location cannot be resolved), both WARNING.
 - `mcp-doctor servers`: lists every MCP server configured for the five clients, with client, scope, transport, target and file position. Values of arguments, environment variables and headers are never shown; URLs only as `scheme://host[:port]`.
 - `mcp-doctor validate`: reports syntax and structure problems of every config file with file, line and column, and a summary line.
+- Dependency and environment checks in `mcp-doctor validate` for commands, known runtimes, executable permissions, working directories, referenced variables and `envFile` paths.
+- `mcp-doctor validate --endpoints`: opt-in TCP and verified TLS reachability checks that send no HTTP request or credentials.
 - JSON, JSONC and TOML parsing for Claude Code, Codex, Claude Desktop, Cursor and VS Code, with file, line and column for every server, variable references kept unexpanded and per-client scope precedence (Claude Code, Codex).
 - Finding codes:
   - `MCP_PARSE_001` (ERROR) config file has a syntax error.
@@ -30,4 +32,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `MCP_PARSE_008` (ERROR) transport type conflicts with the fields.
   - `MCP_PARSE_009` (WARNING) undefined input reference.
   - `MCP_PARSE_010` (INFO) file starts with a byte order mark.
+- Dependency finding codes:
+  - `MCP_DEP_001` (ERROR) command not found.
+  - `MCP_DEP_002` (ERROR) command is not executable.
+  - `MCP_DEP_003` (WARNING) command found in the shell but not on the client's PATH.
+  - `MCP_DEP_004` (ERROR) runtime needed by the command is missing.
+  - `MCP_DEP_005` (WARNING) command path is relative.
+  - `MCP_DEP_006` (WARNING) command is a Windows Store app alias.
+  - `MCP_DEP_007` (ERROR) working directory does not exist or is not a directory.
+  - `MCP_DEP_008` (WARNING) command may be found only through a relative PATH entry.
+- Environment finding codes:
+  - `MCP_ENV_001` (ERROR) referenced environment variable is not set.
+  - `MCP_ENV_002` (WARNING) variable listed for forwarding is not set.
+  - `MCP_ENV_003` (WARNING) `envFile` does not exist.
+  - `MCP_ENV_004` (WARNING, or INFO for VS Code and Cursor) variable is set in this shell but may not reach the client.
+- Network finding codes, all WARNING:
+  - `MCP_NET_001` endpoint host cannot be resolved.
+  - `MCP_NET_002` endpoint refuses the connection.
+  - `MCP_NET_003` endpoint did not answer in time.
+  - `MCP_NET_004` TLS handshake with the endpoint failed.
 - Decision record [0001](docs/decisions/0001-format-preserving-edits.md): how later releases will edit JSON, JSONC and TOML files without changing untouched bytes.
+
+### Changed
+
+- TOML syntax findings use clearer fixed messages, and all parse messages use sentence case.
+- Unknown or unsupported fields are also reported for entries dropped by structure, missing-target or transport errors.

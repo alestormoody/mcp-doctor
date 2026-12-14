@@ -8,13 +8,14 @@ MCP Doctor is one Go module that builds one binary, `mcp-doctor`.
 | ------- | ------- |
 | `cmd/mcp-doctor` | Entry point. Calls `cli.Execute` and exits with its code. |
 | `internal/cli` | Cobra commands: `version`, `clients`, `servers` and `validate`. |
+| `internal/checks` | Read-only dependency, environment and opt-in endpoint checks over normalized servers. Static checks use injected filesystem and environment observations; they never start processes or write. |
 | `internal/clients` | Read-only discovery of each client's config file locations and mapping of each client's schema onto the normalized `Server` model with provenance (one file per client). Reads files only through an injected, size-bounded `ReadFile`; never writes. |
 | `internal/config` | Format layer: JSON and JSONC via hujson, TOML via go-toml/v2, with byte positions turned into line and column. Parser error texts are replaced by fixed messages. No client knowledge and no filesystem access: it parses bytes it is given. |
 | `internal/diag` | Diagnostic core: `Secret`, `Finding`, `Severity`, the finding-code registry and exit codes. |
 
 ## Planned layering
 
-Only `cli`, `clients`, `config` and `diag` exist today. Packages are added in this order, each one only in the
+Packages are added in this order, each one only in the
 milestone that fills it with code:
 
 ```text
@@ -22,7 +23,7 @@ cli        (commands, output)
   repair   (consent-gated fixes)
   backup   (atomic writes, backups, restore)
   probe    (consent-gated protocol tests)
-  checks   (static checks that produce findings)
+  checks   (static checks that produce findings) (present)
   clients  (per-client discovery, schema mapping and the normalized server model) (present)
   config   (JSON, JSONC and TOML parsing) (present)
 diag       (findings, codes, secrets, exit codes; used by every layer)
@@ -33,12 +34,15 @@ There are no `utils` or `common` packages, and no empty packages.
 
 ## Data flow
 
-Today: `clients.Discover` finds each client's configuration files; `clients.Load` reads every
+`clients.Discover` finds each client's configuration files; `clients.Load` reads every
 found file once per client that lists it, parses it with `internal/config` and maps it onto
-`Server` values that remember client, file, scope, line and column. `servers` prints the
-servers, `validate` prints the findings; both pick the exit code from the findings.
+`Server` values that remember client, file, scope, line and column. `validate` runs
+`checks.Run` on those servers. It also runs `checks.Endpoints` when `--endpoints` is given.
+Static checks never start processes or write. Only `internal/checks/endpoints.go` imports
+networking packages, which a static test enforces. `servers` prints the servers, `validate`
+prints the findings, and both pick the exit code from the findings.
 
-Planned: checks turn the model into more findings. Repair and backup act only on explicit
+Planned: repair and backup act only on explicit
 consent; how edits will keep untouched bytes identical is recorded in
 [decision 0001](decisions/0001-format-preserving-edits.md).
 
