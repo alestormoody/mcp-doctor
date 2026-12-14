@@ -2,8 +2,12 @@ package checks
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"io"
 	"net"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -172,4 +176,161 @@ func TestEpNoValues(t *testing.T) {
 	if got[0].Resolution == "" || got[0].Fixable {
 		t.Errorf("finding resolution/fixable = %+v", got[0])
 	}
+}
+
+type epReadResult struct {
+	bytes int64
+	err   error
+}
+
+func epListen(t *testing.T) net.Listener {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	return listener
+}
+
+func epWaitRead(t *testing.T, reads <-chan epReadResult) epReadResult {
+	t.Helper()
+	select {
+	case got := <-reads:
+		return got
+	case <-time.After(10 * time.Second):
+		t.Fatal("server did not finish reading the endpoint connection")
+		return epReadResult{}
+	}
+}
+
+func TestEpLoopbackTCP(t *testing.T) {
+	listener := epListen(t)
+	reads := make(chan epReadResult, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			reads <- epReadResult{err: err}
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		n, err := io.Copy(io.Discard, conn)
+		reads <- epReadResult{bytes: n, err: err}
+	}()
+
+	got := Endpoints(context.Background(), Env{}, Net{Dial: (&net.Dialer{}).DialContext},
+		[]clients.Server{epServer("tcp", "http", "http://"+listener.Addr().String())})
+	if len(got) != 0 {
+		t.Fatalf("Endpoints() = %+v, want reachable", got)
+	}
+	read := epWaitRead(t, reads)
+	if read.bytes != 0 || read.err != nil {
+		t.Errorf("server read = %d bytes, %v; want zero bytes and EOF", read.bytes, read.err)
+	}
+}
+
+func TestEpLoopbackRefused(t *testing.T) {
+	listener := epListen(t)
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := Endpoints(context.Background(), Env{}, Net{Dial: (&net.Dialer{}).DialContext, Timeout: 10 * time.Second},
+		[]clients.Server{epServer("refused", "http", "http://"+addr)})
+	if len(got) != 1 || got[0].Code != "MCP_NET_002" {
+		t.Fatalf("Endpoints() = %+v, want MCP_NET_002", got)
+	}
+}
+
+func TestEpLoopbackTLS(t *testing.T) {
+	certificateServer := httptest.NewTLSServer(nil)
+	certificate := certificateServer.TLS.Certificates[0]
+	leaf := certificateServer.Certificate()
+	certificateServer.Close()
+
+	t.Run("trusted", func(t *testing.T) {
+		listener := epListen(t)
+		reads := make(chan epReadResult, 1)
+		go epServeTLS(listener, certificate, reads)
+		roots := x509.NewCertPool()
+		roots.AddCert(leaf)
+		got := Endpoints(context.Background(), Env{}, Net{Dial: (&net.Dialer{}).DialContext, RootCAs: roots},
+			[]clients.Server{epServer("tls", "http", "https://"+listener.Addr().String())})
+		if len(got) != 0 {
+			t.Fatalf("Endpoints() = %+v, want reachable", got)
+		}
+		read := epWaitRead(t, reads)
+		if read.bytes != 0 || read.err != nil {
+			t.Errorf("TLS server read = %d bytes, %v; want zero application bytes and EOF", read.bytes, read.err)
+		}
+	})
+
+	t.Run("untrusted", func(t *testing.T) {
+		listener := epListen(t)
+		reads := make(chan epReadResult, 1)
+		go epServeTLS(listener, certificate, reads)
+		got := Endpoints(context.Background(), Env{}, Net{Dial: (&net.Dialer{}).DialContext},
+			[]clients.Server{epServer("tls", "http", "https://"+listener.Addr().String())})
+		if len(got) != 1 || got[0].Code != "MCP_NET_004" || !strings.Contains(got[0].Message, "certificate not trusted") {
+			t.Fatalf("Endpoints() = %+v, want untrusted MCP_NET_004", got)
+		}
+		_ = epWaitRead(t, reads)
+	})
+}
+
+func epServeTLS(listener net.Listener, certificate tls.Certificate, reads chan<- epReadResult) {
+	conn, err := listener.Accept()
+	if err != nil {
+		reads <- epReadResult{err: err}
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	tlsConn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		reads <- epReadResult{err: err}
+		return
+	}
+	_ = tlsConn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	n, err := io.Copy(io.Discard, tlsConn)
+	reads <- epReadResult{bytes: n, err: err}
+}
+
+func TestEpLoopbackTLSOnPlainPort(t *testing.T) {
+	listener := epListen(t)
+	done := make(chan struct{})
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			_ = conn.Close()
+		}
+		close(done)
+	}()
+	got := Endpoints(context.Background(), Env{}, Net{Dial: (&net.Dialer{}).DialContext},
+		[]clients.Server{epServer("plain", "http", "https://"+listener.Addr().String())})
+	if len(got) != 1 || got[0].Code != "MCP_NET_004" {
+		t.Fatalf("Endpoints() = %+v, want MCP_NET_004", got)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("plain server did not accept TLS connection")
+	}
+}
+
+func TestEpNoTargetsAndNilDial(t *testing.T) {
+	if EndpointTimeout != 5*time.Second {
+		t.Errorf("EndpointTimeout = %s, want 5s", EndpointTimeout)
+	}
+	if got := Endpoints(context.Background(), Env{}, Net{}, []clients.Server{epServer("local", "stdio", "")}); got != nil {
+		t.Errorf("no targets = %+v, want nil", got)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("eligible endpoint with nil Dial did not panic")
+		}
+	}()
+	_ = Endpoints(context.Background(), Env{}, Net{}, []clients.Server{epServer("remote", "http", "http://h.example")})
 }
