@@ -1,0 +1,194 @@
+package checks
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/alestormoody/mcp-doctor/internal/clients"
+	"github.com/alestormoody/mcp-doctor/internal/diag"
+)
+
+// EndpointTimeout bounds each endpoint check, including DNS, connect and TLS handshake.
+const EndpointTimeout = 5 * time.Second
+
+// Net supplies the only network access used by this package.
+type Net struct {
+	Dial    func(ctx context.Context, network, addr string) (net.Conn, error)
+	RootCAs *x509.CertPool
+	Timeout time.Duration
+}
+
+type endpointTarget struct {
+	mode string
+	host string
+	port string
+}
+
+type endpointUse struct {
+	server clients.Server
+	label  string
+	target int
+}
+
+type endpointResult struct {
+	err       error
+	handshake bool
+}
+
+// Endpoints checks the remote servers' endpoints without sending an application request.
+func Endpoints(ctx context.Context, env Env, nw Net, servers []clients.Server) []diag.Finding {
+	targets, uses := endpointTargets(servers)
+	if len(targets) == 0 {
+		return nil
+	}
+	if nw.Dial == nil {
+		panic("checks.Endpoints: nil Net.Dial")
+	}
+	timeout := nw.Timeout
+	if timeout == 0 {
+		timeout = EndpointTimeout
+	}
+
+	results := make([]endpointResult, len(targets))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i := range targets {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			results[i] = checkEndpoint(ctx, nw, timeout, targets[i])
+		}(i)
+	}
+	wg.Wait()
+
+	note := ""
+	if proxyIsSet(env) {
+		note = " (direct connection tried; proxy settings are not used)"
+	}
+	findings := make([]diag.Finding, 0, len(uses))
+	for _, use := range uses {
+		result := results[use.target]
+		if result.err == nil {
+			continue
+		}
+		code, message := endpointError(result, use.label, timeout)
+		findings = append(findings, checkFinding(code, use.server, message+note, ""))
+	}
+	return findings
+}
+
+func endpointTargets(servers []clients.Server) ([]endpointTarget, []endpointUse) {
+	var targets []endpointTarget
+	var uses []endpointUse
+	seen := map[endpointTarget]int{}
+	for _, server := range servers {
+		if server.Disabled || server.Shadowed || hasRef(server, "url") ||
+			server.Transport != "http" && server.Transport != "sse" && server.Transport != "ws" {
+			continue
+		}
+		rawURL := server.URL.Reveal()
+		if rawURL == "" {
+			continue
+		}
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			continue
+		}
+		scheme := strings.ToLower(u.Scheme)
+		mode, port := "tcp", u.Port()
+		switch scheme {
+		case "http", "ws":
+			if port == "" {
+				port = "80"
+			}
+		case "https", "wss":
+			mode = "tls"
+			if port == "" {
+				port = "443"
+			}
+		default:
+			continue
+		}
+		host := strings.ToLower(u.Hostname())
+		if host == "" {
+			continue
+		}
+		target := endpointTarget{mode: mode, host: host, port: port}
+		index, ok := seen[target]
+		if !ok {
+			index = len(targets)
+			seen[target] = index
+			targets = append(targets, target)
+		}
+		uses = append(uses, endpointUse{server: server, label: clients.RedactURL(rawURL), target: index})
+	}
+	return targets, uses
+}
+
+func checkEndpoint(parent context.Context, nw Net, timeout time.Duration, target endpointTarget) endpointResult {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	conn, err := nw.Dial(ctx, "tcp", net.JoinHostPort(target.host, target.port))
+	if err != nil {
+		return endpointResult{err: err}
+	}
+	if target.mode == "tcp" {
+		_ = conn.Close()
+		return endpointResult{}
+	}
+
+	tlsConn := tls.Client(conn, &tls.Config{
+		ServerName: target.host,
+		RootCAs:    nw.RootCAs,
+		MinVersion: tls.VersionTLS12,
+	})
+	err = tlsConn.HandshakeContext(ctx)
+	if err != nil {
+		_ = conn.Close()
+		return endpointResult{err: err, handshake: true}
+	}
+	_ = tlsConn.Close()
+	return endpointResult{handshake: true}
+}
+
+func endpointError(result endpointResult, label string, timeout time.Duration) (string, string) {
+	var netErr net.Error
+	if errors.Is(result.err, context.DeadlineExceeded) || errors.As(result.err, &netErr) && netErr.Timeout() {
+		return "MCP_NET_003", "Endpoint " + label + " did not answer within " + timeout.String()
+	}
+	if result.handshake {
+		message := "TLS handshake with " + label + " failed"
+		var certErr *tls.CertificateVerificationError
+		var hostnameErr x509.HostnameError
+		if errors.As(result.err, &certErr) || errors.As(result.err, &hostnameErr) {
+			message += ": certificate not trusted for this host"
+		}
+		return "MCP_NET_004", message
+	}
+	var dnsErr *net.DNSError
+	if errors.As(result.err, &dnsErr) {
+		return "MCP_NET_001", "Host of endpoint " + label + " cannot be resolved"
+	}
+	return "MCP_NET_002", "Endpoint " + label + " refuses the connection or is unreachable"
+}
+
+func proxyIsSet(env Env) bool {
+	if env.LookupEnv == nil {
+		return false
+	}
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		if _, ok := env.LookupEnv(key); ok {
+			return true
+		}
+	}
+	return false
+}
