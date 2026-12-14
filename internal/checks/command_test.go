@@ -1,6 +1,9 @@
 package checks
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -106,6 +109,110 @@ func TestCmdCanariesAreNotReported(t *testing.T) {
 				t.Errorf("finding leaks %q: %+v", canary, finding)
 			}
 		}
+	}
+}
+
+func TestCmdRuntimes(t *testing.T) {
+	tests := []struct {
+		goos, command, want string
+	}{
+		{"linux", "npx", "Node.js"}, {"linux", "npm", "Node.js"}, {"linux", "node", "Node.js"},
+		{"linux", "python", "Python"}, {"linux", "python3", "Python"}, {"linux", "py", "Python"},
+		{"linux", "pip", "Python"}, {"linux", "pip3", "Python"}, {"linux", "uv", "uv"},
+		{"linux", "uvx", "uv"}, {"linux", "docker", "Docker"}, {"linux", "mcpd-other", "Install the program"},
+		{"windows", `C:\n\NPX.CMD`, "Node.js"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.goos+"/"+tc.command, func(t *testing.T) {
+			got := commandFindings(fakeEnv(tc.goos, map[string]string{"PATH": "/nowhere"}, nil), srv("codex", "docs", "stdio", tc.command))
+			if !slices.Equal(codesOf(got), []string{"MCP_DEP_001"}) || !strings.Contains(got[0].Resolution, tc.want) {
+				t.Fatalf("findings = %+v, want DEP_001 resolution containing %q", got, tc.want)
+			}
+		})
+	}
+	got := commandFindings(fakeEnv("linux", map[string]string{"PATH": "/b"}, nil), srv("codex", "docs", "stdio", "npx -y pkg"))
+	if len(got) != 1 || !strings.Contains(got[0].Resolution, "move them into args") {
+		t.Fatalf("whitespace command findings = %+v", got)
+	}
+}
+
+func TestCmdCompanion(t *testing.T) {
+	tests := []struct {
+		name    string
+		goos    string
+		client  string
+		command string
+		vars    map[string]string
+		files   map[string]string
+		mutate  func(*clients.Server)
+		want    []string
+	}{
+		{name: "absolute npx missing node", goos: "linux", client: "codex", command: "/home/u/.nvm/bin/npx", vars: map[string]string{"PATH": "/usr/bin"}, files: map[string]string{"/home/u/.nvm/bin/npx": "exe"}, want: []string{"MCP_DEP_004"}},
+		{name: "absolute npx node present", goos: "linux", client: "codex", command: "/home/u/.nvm/bin/npx", vars: map[string]string{"PATH": "/usr/bin"}, files: map[string]string{"/home/u/.nvm/bin/npx": "exe", "/usr/bin/node": "exe"}},
+		{name: "desktop absolute npx gui path", goos: "darwin", client: "claude-desktop", command: "/opt/npx", vars: map[string]string{"PATH": "/shell"}, files: map[string]string{"/opt/npx": "exe"}, want: []string{"MCP_DEP_004"}},
+		{name: "desktop absolute npx env node", goos: "darwin", client: "claude-desktop", command: "/opt/npx", files: map[string]string{"/opt/npx": "exe", "/node/bin/node": "exe"}, mutate: func(s *clients.Server) { s.Env = map[string]diag.Secret{"PATH": diag.NewSecret("/node/bin")} }},
+		{name: "windows npx no companion", goos: "windows", client: "vscode", command: "npx", vars: map[string]string{"PATH": `C:\n`}, files: map[string]string{`C:\n\npx.cmd`: "file"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := srv(tc.client, "docs", "stdio", tc.command)
+			if tc.mutate != nil {
+				tc.mutate(&s)
+			}
+			got := commandFindings(fakeEnv(tc.goos, tc.vars, tc.files), s)
+			if !slices.Equal(codesOf(got), tc.want) {
+				t.Fatalf("findings = %+v, want codes %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCmdStoreAlias(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want []string
+	}{
+		{"store alias", `C:\Users\u\AppData\Local\Microsoft\WindowsApps\python.exe`, []string{"MCP_DEP_006"}},
+		{"regular python", `C:\Python312\python.exe`, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := commandFindings(fakeEnv("windows", map[string]string{"PATH": `C:\bin`}, map[string]string{tc.path: "file"}), srv("vscode", "docs", "stdio", tc.path))
+			if !slices.Equal(codesOf(got), tc.want) {
+				t.Fatalf("findings = %+v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCmdRealFS(t *testing.T) {
+	dir := tempTree(t)
+	tool := mkTool(t, dir, "mcpd-fake-tool", true)
+	env := realEnv(t, map[string]string{"PATH": dir})
+	for _, command := range []string{"mcpd-fake-tool", tool} {
+		if got := commandFindings(env, srv("codex", "docs", "stdio", command)); len(got) != 0 {
+			t.Errorf("command %q findings = %+v", command, got)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	nonExec := mkTool(t, dir, "mcpd-noexec", false)
+	if got := codesOf(commandFindings(env, srv("codex", "docs", "stdio", nonExec))); !slices.Equal(got, []string{"MCP_DEP_002"}) {
+		t.Errorf("non-executable codes = %v", got)
+	}
+	target := filepath.Join(dir, "removed")
+	link := filepath.Join(dir, "broken-link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Logf("symlink unavailable: %v", err)
+	} else if got := codesOf(commandFindings(env, srv("codex", "docs", "stdio", link))); !slices.Equal(got, []string{"MCP_DEP_001"}) {
+		t.Errorf("broken-link codes = %v", got)
+	}
+	s := srv("codex", "docs", "stdio", "./mcpd-fake-tool")
+	s.Cwd = dir
+	if got := commandFindings(env, s); len(got) != 0 {
+		t.Errorf("cwd-relative findings = %+v", got)
 	}
 }
 

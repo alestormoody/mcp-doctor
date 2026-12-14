@@ -11,6 +11,26 @@ import (
 // guiPATH is the launchd default inherited by macOS GUI applications.
 const guiPATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
+type runtimeHint struct {
+	resolution string
+	needsNode  bool
+	storeAlias bool
+}
+
+var runtimeHints = map[string]runtimeHint{
+	"npx":     {resolution: "Install Node.js from https://nodejs.org, or use an absolute path and set PATH in the server's env to include node's directory.", needsNode: true},
+	"npm":     {resolution: "Install Node.js from https://nodejs.org, or use an absolute path and set PATH in the server's env to include node's directory.", needsNode: true},
+	"node":    {resolution: "Install Node.js from https://nodejs.org, or point command at the Node.js executable."},
+	"python":  {resolution: "Install Python from https://www.python.org/downloads/, or point command at the Python executable.", storeAlias: true},
+	"python3": {resolution: "Install Python from https://www.python.org/downloads/, or point command at the Python executable.", storeAlias: true},
+	"py":      {resolution: "Install Python from https://www.python.org/downloads/, or point command at the Python executable.", storeAlias: true},
+	"pip":     {resolution: "Install Python from https://www.python.org/downloads/, or point command at the Python executable.", storeAlias: true},
+	"pip3":    {resolution: "Install Python from https://www.python.org/downloads/, or point command at the Python executable.", storeAlias: true},
+	"uv":      {resolution: "Install uv from https://docs.astral.sh/uv/, or point command at the uv executable."},
+	"uvx":     {resolution: "Install uv from https://docs.astral.sh/uv/, or point command at the uvx executable."},
+	"docker":  {resolution: "Install Docker from https://docs.docker.com/get-docker/, or point command at the Docker executable."},
+}
+
 func commandFindings(env Env, server clients.Server) []diag.Finding {
 	if server.Transport != "stdio" {
 		return nil
@@ -36,16 +56,24 @@ func commandFindings(env Env, server clients.Server) []diag.Finding {
 	}
 
 	resolved, result := lookPath(env, command, pathList, pathext)
+	hint := runtimeHintFor(env.GOOS, server.Command)
 	if gui && (result == lookNotFound || result == lookRelativeOnly) {
 		shellPATH, _ := env.LookupEnv("PATH")
 		if shellResolved, shellResult := lookPath(env, command, shellPATH, pathext); shellResult == lookFound {
 			message := fmt.Sprintf("Command %q is found at %s in your shell, but %s starts servers with PATH %s",
 				server.Command, shellResolved, clientName(server.Source.Client), guiPATH)
-			return append(findings, checkFinding("MCP_DEP_003", server, message, ""))
+			resolution := checkResolutions["MCP_DEP_003"]
+			if hint.needsNode {
+				resolution += " Or set PATH in the server's env to include node's directory."
+			}
+			return append(findings, checkFinding("MCP_DEP_003", server, message, resolution))
 		}
 	}
+	if result == lookFound {
+		return append(findings, companionFindings(env, server, resolved, pathList, hint)...)
+	}
 
-	return append(findings, commandResultFinding(env, server, resolved, result, fromEnv)...)
+	return append(findings, commandResultFinding(env, server, resolved, result, fromEnv, hint)...)
 }
 
 func cwdFindings(env Env, server clients.Server) ([]diag.Finding, bool) {
@@ -81,8 +109,15 @@ func clientPATH(env Env, server clients.Server) (path string, fromEnv, gui bool)
 	return path, false, false
 }
 
-func commandResultFinding(env Env, server clients.Server, resolved string, result lookResult, fromEnv bool) []diag.Finding {
+func commandResultFinding(env Env, server clients.Server, resolved string, result lookResult, fromEnv bool, hint runtimeHint) []diag.Finding {
 	client := clientName(server.Source.Client)
+	resolution := hint.resolution
+	if resolution == "" {
+		resolution = checkResolutions["MCP_DEP_001"]
+	}
+	if strings.ContainsAny(server.Command, " \t\r\n") {
+		resolution += " If the value holds arguments, move them into args."
+	}
 	switch result {
 	case lookFound:
 		return nil
@@ -91,10 +126,10 @@ func commandResultFinding(env Env, server clients.Server, resolved string, resul
 		if fromEnv {
 			message = fmt.Sprintf("Command %q not found on the PATH set in the server's env", server.Command)
 		}
-		return []diag.Finding{checkFinding("MCP_DEP_001", server, message, "")}
+		return []diag.Finding{checkFinding("MCP_DEP_001", server, message, resolution)}
 	case lookBrokenLink:
 		message := fmt.Sprintf("Command %q is a broken link", server.Command)
-		return []diag.Finding{checkFinding("MCP_DEP_001", server, message, "")}
+		return []diag.Finding{checkFinding("MCP_DEP_001", server, message, resolution)}
 	case lookNotExecutable:
 		message := fmt.Sprintf("Command %q is not executable", server.Command)
 		if info, err := env.Stat(resolved); err == nil && info.IsDir() {
@@ -107,4 +142,25 @@ func commandResultFinding(env Env, server clients.Server, resolved string, resul
 	default:
 		return nil
 	}
+}
+
+func runtimeHintFor(goos, command string) runtimeHint {
+	return runtimeHints[baseName(goos, command)]
+}
+
+func companionFindings(env Env, server clients.Server, resolved, pathList string, hint runtimeHint) []diag.Finding {
+	if env.GOOS != "windows" && hint.needsNode {
+		if _, result := lookPath(env, "node", pathList, ""); result != lookFound {
+			message := fmt.Sprintf("%q needs node on the PATH, and node is not found there", server.Command)
+			return []diag.Finding{checkFinding("MCP_DEP_004", server, message, "")}
+		}
+	}
+	if env.GOOS == "windows" && hint.storeAlias {
+		path := strings.ToLower(strings.ReplaceAll(resolved, "/", `\`))
+		if strings.Contains(path, `\microsoft\windowsapps\`) {
+			message := fmt.Sprintf("Command %q resolves to a Windows Store app execution alias at %s", server.Command, resolved)
+			return []diag.Finding{checkFinding("MCP_DEP_006", server, message, "")}
+		}
+	}
+	return nil
 }
