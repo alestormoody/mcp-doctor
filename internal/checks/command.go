@@ -164,10 +164,6 @@ func commandResultFinding(env Env, server clients.Server, resolved string, resul
 		message := commandLabel(server.Command) + " is a broken link"
 		return []diag.Finding{checkFinding("MCP_DEP_001", server, message, resolution)}
 	case lookNotExecutable:
-		if env.GOOS == "windows" && hint.storeAlias && isWindowsStoreAlias(resolved) {
-			message := commandLabel(server.Command) + " resolves to a Windows Store app execution alias"
-			return []diag.Finding{checkFinding("MCP_DEP_006", server, message, "")}
-		}
 		message := commandLabel(server.Command) + " is not executable"
 		if info, err := env.Stat(resolved); err == nil && info.IsDir() {
 			message += " (it is a directory)"
@@ -181,11 +177,8 @@ func commandResultFinding(env Env, server clients.Server, resolved string, resul
 	}
 }
 
-func commandLabel(command string) string {
-	if strings.ContainsAny(command, " \t\r\n") {
-		return "Configured command"
-	}
-	return fmt.Sprintf("Command %q", command)
+func commandLabel(_ string) string {
+	return "Configured command"
 }
 
 func runtimeHintFor(goos, command string) runtimeHint {

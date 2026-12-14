@@ -25,7 +25,7 @@ func TestCmdFindings(t *testing.T) {
 		contains []string
 	}{
 		{name: "found", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, files: map[string]string{"/b/mcpd-x": "exe"}},
-		{name: "missing", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, want: []string{"MCP_DEP_001"}, contains: []string{`"mcpd-x"`, "Claude Code"}},
+		{name: "missing", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, want: []string{"MCP_DEP_001"}, contains: []string{"Configured command", "Claude Code"}},
 		{name: "file not executable", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, files: map[string]string{"/b/mcpd-x": "file"}, want: []string{"MCP_DEP_002"}},
 		{name: "directory not executable", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, files: map[string]string{"/b/mcpd-x": "dir"}, want: []string{"MCP_DEP_002"}, contains: []string{"directory"}},
 		{name: "relative PATH uncertain", goos: "linux", client: "claude-code", command: "mcpd-x", vars: map[string]string{"PATH": "rel:/b"}, want: []string{"MCP_DEP_008"}},
@@ -127,10 +127,12 @@ func TestCmdCanariesAreNotReported(t *testing.T) {
 }
 
 func TestCmdCommandArgumentsAreRedacted(t *testing.T) {
-	s := srv("codex", "docs", "stdio", "mcp-server --token CANARY-COMMAND-SECRET")
-	got := commandFindings(fakeEnv("linux", map[string]string{"PATH": "/bin"}, nil), s)
-	if len(got) != 1 || strings.Contains(got[0].Message, "CANARY-COMMAND-SECRET") {
-		t.Fatalf("command finding leaked configured arguments: %+v", got)
+	for _, command := range []string{"mcp-server --token CANARY-COMMAND-SECRET", "https://user:CANARY-COMMAND-SECRET@example.test/tool"} {
+		s := srv("codex", "docs", "stdio", command)
+		got := commandFindings(fakeEnv("linux", map[string]string{"PATH": "/bin"}, nil), s)
+		if len(got) != 1 || strings.Contains(got[0].Message, "CANARY-COMMAND-SECRET") {
+			t.Fatalf("command finding leaked configured value: %+v", got)
+		}
 	}
 }
 

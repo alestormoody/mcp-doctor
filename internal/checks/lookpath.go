@@ -29,7 +29,7 @@ func lookPath(env Env, name, pathList, pathext string) (string, lookResult) {
 	relative := false
 	skipped := false
 	for _, dir := range splitPathList(env.GOOS, pathList) {
-		if dir == "" || !isAbs(env.GOOS, dir) {
+		if dir == "" || !isAbs(env.GOOS, dir) || strings.Contains(dir, "${") {
 			relative = true
 			continue
 		}
