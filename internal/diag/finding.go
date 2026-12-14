@@ -63,6 +63,22 @@ var registry = []CodeInfo{
 	{Code: "MCP_PARSE_008", Category: "parse", Title: "Transport type conflicts with the fields", DefaultSeverity: SeverityError},
 	{Code: "MCP_PARSE_009", Category: "parse", Title: "Undefined input reference", DefaultSeverity: SeverityWarning},
 	{Code: "MCP_PARSE_010", Category: "parse", Title: "File starts with a byte order mark", DefaultSeverity: SeverityInfo},
+	{Code: "MCP_DEP_001", Category: "dependency", Title: "Command not found", DefaultSeverity: SeverityError},
+	{Code: "MCP_DEP_002", Category: "dependency", Title: "Command is not executable", DefaultSeverity: SeverityError},
+	{Code: "MCP_DEP_003", Category: "dependency", Title: "Command found in the shell but not on the client's PATH", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_DEP_004", Category: "dependency", Title: "Runtime needed by the command is missing", DefaultSeverity: SeverityError},
+	{Code: "MCP_DEP_005", Category: "dependency", Title: "Command path is relative", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_DEP_006", Category: "dependency", Title: "Command is a Windows Store app alias", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_DEP_007", Category: "dependency", Title: "Working directory does not exist or is not a directory", DefaultSeverity: SeverityError},
+	{Code: "MCP_DEP_008", Category: "dependency", Title: "Command may be found only through a relative PATH entry", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_ENV_001", Category: "environment", Title: "Referenced environment variable is not set", DefaultSeverity: SeverityError},
+	{Code: "MCP_ENV_002", Category: "environment", Title: "Variable listed for forwarding is not set", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_ENV_003", Category: "environment", Title: "envFile does not exist", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_ENV_004", Category: "environment", Title: "Variable is set in this shell but may not reach the client", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_NET_001", Category: "network", Title: "Endpoint host cannot be resolved", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_NET_002", Category: "network", Title: "Endpoint refuses the connection", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_NET_003", Category: "network", Title: "Endpoint did not answer in time", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_NET_004", Category: "network", Title: "TLS handshake with the endpoint failed", DefaultSeverity: SeverityWarning},
 }
 
 var codePattern = regexp.MustCompile(`^MCP_[A-Z]+_[0-9]{3}$`)

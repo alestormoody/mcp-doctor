@@ -115,3 +115,35 @@ func TestParseCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckCodes(t *testing.T) {
+	cases := []struct {
+		code, category, title string
+		severity              Severity
+	}{
+		{"MCP_DEP_001", "dependency", "Command not found", SeverityError},
+		{"MCP_DEP_002", "dependency", "Command is not executable", SeverityError},
+		{"MCP_DEP_003", "dependency", "Command found in the shell but not on the client's PATH", SeverityWarning},
+		{"MCP_DEP_004", "dependency", "Runtime needed by the command is missing", SeverityError},
+		{"MCP_DEP_005", "dependency", "Command path is relative", SeverityWarning},
+		{"MCP_DEP_006", "dependency", "Command is a Windows Store app alias", SeverityWarning},
+		{"MCP_DEP_007", "dependency", "Working directory does not exist or is not a directory", SeverityError},
+		{"MCP_DEP_008", "dependency", "Command may be found only through a relative PATH entry", SeverityWarning},
+		{"MCP_ENV_001", "environment", "Referenced environment variable is not set", SeverityError},
+		{"MCP_ENV_002", "environment", "Variable listed for forwarding is not set", SeverityWarning},
+		{"MCP_ENV_003", "environment", "envFile does not exist", SeverityWarning},
+		{"MCP_ENV_004", "environment", "Variable is set in this shell but may not reach the client", SeverityWarning},
+		{"MCP_NET_001", "network", "Endpoint host cannot be resolved", SeverityWarning},
+		{"MCP_NET_002", "network", "Endpoint refuses the connection", SeverityWarning},
+		{"MCP_NET_003", "network", "Endpoint did not answer in time", SeverityWarning},
+		{"MCP_NET_004", "network", "TLS handshake with the endpoint failed", SeverityWarning},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			got, ok := Lookup(tc.code)
+			if !ok || got.Category != tc.category || got.Title != tc.title || got.DefaultSeverity != tc.severity {
+				t.Errorf("Lookup(%q) = %+v, %v; want category %q, title %q, severity %q", tc.code, got, ok, tc.category, tc.title, tc.severity)
+			}
+		})
+	}
+}
