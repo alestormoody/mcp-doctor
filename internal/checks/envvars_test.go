@@ -47,7 +47,7 @@ func TestEnvvRefs(t *testing.T) {
 			s.Env = map[string]diag.Secret{"SECRET": diag.NewSecret("CANARY-ENV")}
 			s.Headers = map[string]diag.Secret{"X-Secret": diag.NewSecret("CANARY-HEADER")}
 			got := envFindings(fakeEnv("linux", tc.vars, nil), s)
-			if codes := codesOf(got); !equalStrings(codes, tc.wantCodes) {
+			if codes := codesOf(got); !envvEqualStrings(codes, tc.wantCodes) {
 				t.Fatalf("codes = %v, want %v; findings: %+v", codes, tc.wantCodes, got)
 			}
 			for i, fd := range got {
@@ -96,7 +96,7 @@ func TestEnvvRun(t *testing.T) {
 			envCodes = append(envCodes, fd.Code)
 		}
 	}
-	if !equalStrings(envCodes, []string{"MCP_ENV_001"}) {
+	if !envvEqualStrings(envCodes, []string{"MCP_ENV_001"}) {
 		t.Fatalf("environment codes = %v, want [MCP_ENV_001]; findings: %+v", envCodes, got)
 	}
 }
@@ -170,7 +170,7 @@ func TestEnvvEnvFileRealFS(t *testing.T) {
 	}
 }
 
-func equalStrings(a, b []string) bool {
+func envvEqualStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
 	}
