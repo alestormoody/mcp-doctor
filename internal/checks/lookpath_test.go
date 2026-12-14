@@ -37,6 +37,7 @@ func TestLookPath(t *testing.T) {
 		{"windows existing extension plus pathext", "windows", "tool.exe", `C:\n`, ".cmd", map[string]string{`C:\n\tool.exe.cmd`: "file"}, `C:\n\tool.exe.cmd`, lookFound},
 		{"windows quoted path with semicolon", "windows", "tool", `"C:\Program Files;Tools";D:\m`, ".exe", map[string]string{`C:\Program Files;Tools\tool.exe`: "file"}, `C:\Program Files;Tools\tool.exe`, lookFound},
 		{"windows store alias beats later executable", "windows", "python", `C:\Users\u\Microsoft\WindowsApps;C:\Python`, ".exe", map[string]string{`C:\Users\u\Microsoft\WindowsApps\python.exe`: "alias", `C:\Python\python.exe`: "file"}, `C:\Users\u\Microsoft\WindowsApps\python.exe`, lookStoreAlias},
+		{"windows directory in WindowsApps does not shadow executable", "windows", "tool", `C:\Users\u\Microsoft\WindowsApps;C:\Tools`, ".exe", map[string]string{`C:\Users\u\Microsoft\WindowsApps\tool.exe`: "dir", `C:\Tools\tool.exe`: "file"}, `C:\Tools\tool.exe`, lookFound},
 		{"windows explicit ignores pathext", "windows", `C:\x\tool.exe`, "", ".cmd", map[string]string{`C:\x\tool.exe`: "file"}, `C:\x\tool.exe`, lookFound},
 		{"windows extended local path", "windows", `\\?\C:\x\tool.exe`, "", ".cmd", map[string]string{`\\?\C:\x\tool.exe`: "file"}, `\\?\C:\x\tool.exe`, lookFound},
 		{"windows explicit adds pathext", "windows", `C:\x\tool`, "", ".bat", map[string]string{`C:\x\tool.bat`: "file"}, `C:\x\tool.bat`, lookFound},

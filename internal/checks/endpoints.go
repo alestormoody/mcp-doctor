@@ -109,6 +109,9 @@ func endpointTargets(servers []clients.Server) ([]endpointTarget, []endpointUse)
 		}
 		u, err := url.Parse(rawURL)
 		if err != nil {
+			if supportedEndpointScheme(rawURL) && strings.Contains(err.Error(), "invalid port") {
+				uses = append(uses, endpointUse{server: server, label: clients.RedactURL(rawURL), target: -1})
+			}
 			continue
 		}
 		scheme := strings.ToLower(u.Scheme)
@@ -145,6 +148,19 @@ func endpointTargets(servers []clients.Server) ([]endpointTarget, []endpointUse)
 		uses = append(uses, endpointUse{server: server, label: label, target: index})
 	}
 	return targets, uses
+}
+
+func supportedEndpointScheme(rawURL string) bool {
+	scheme, _, ok := strings.Cut(rawURL, "://")
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(scheme) {
+	case "http", "https", "ws", "wss":
+		return true
+	default:
+		return false
+	}
 }
 
 func normalizeEndpointHost(host string) string {

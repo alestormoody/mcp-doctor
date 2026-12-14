@@ -46,7 +46,7 @@ func commandFindings(env Env, server clients.Server) []diag.Finding {
 	command := server.Command
 	if hasSep(env.GOOS, command) && !isAbs(env.GOOS, command) {
 		if !usableCwd || env.GOOS == "windows" && !cwdRelativeWindows(command) {
-			message := fmt.Sprintf("Command %q is a relative path; it depends on the client's working directory", command)
+			message := commandLabel(command) + " is a relative path; it depends on the client's working directory"
 			if strings.HasPrefix(command, "~") {
 				message += ` and "~" is not expanded without a shell`
 			}
@@ -60,8 +60,8 @@ func commandFindings(env Env, server clients.Server) []diag.Finding {
 	if gui && (result == lookNotFound || result == lookRelativeOnly) {
 		shellPATH, _ := env.LookupEnv("PATH")
 		if shellResolved, shellResult := lookPath(env, command, shellPATH, pathext); shellResult == lookFound {
-			message := fmt.Sprintf("Command %q is found at %s in your shell, but %s starts servers with PATH %s",
-				server.Command, shellResolved, clientName(server.Source.Client), guiPATH)
+			message := fmt.Sprintf("%s is found at %s in your shell, but %s starts servers with PATH %s",
+				commandLabel(server.Command), shellResolved, clientName(server.Source.Client), guiPATH)
 			resolution := checkResolutions["MCP_DEP_003"]
 			if hint.needsNode {
 				resolution += " Or set PATH in the server's env to include node's directory."
@@ -111,14 +111,26 @@ func clientPATH(env Env, server clients.Server) (path string, fromEnv, gui bool)
 			}
 		}
 	}
-	if pathKey != "" && !hasRef(server, "env."+pathKey) {
-		return server.Env[pathKey].Reveal(), true, false
+	if pathKey != "" {
+		configured := server.Env[pathKey].Reveal()
+		if !hasRef(server, "env."+pathKey) || hasAbsolutePATHEntry(env.GOOS, configured) {
+			return configured, true, false
+		}
 	}
 	if env.GOOS == "darwin" && server.Source.Client == "claude-desktop" {
 		return guiPATH, false, true
 	}
 	path, _ = env.LookupEnv("PATH")
 	return path, false, false
+}
+
+func hasAbsolutePATHEntry(goos, pathList string) bool {
+	for _, entry := range splitPathList(goos, pathList) {
+		if isAbs(goos, entry) {
+			return true
+		}
+	}
+	return false
 }
 
 func commandResultFinding(env Env, server clients.Server, resolved string, result lookResult, fromEnv bool, hint runtimeHint) []diag.Finding {
@@ -137,36 +149,43 @@ func commandResultFinding(env Env, server clients.Server, resolved string, resul
 		return nil
 	case lookStoreAlias:
 		if hint.storeAlias {
-			message := fmt.Sprintf("Command %q resolves to a Windows Store app execution alias", server.Command)
+			message := commandLabel(server.Command) + " resolves to a Windows Store app execution alias"
 			return []diag.Finding{checkFinding("MCP_DEP_006", server, message, "")}
 		}
-		message := fmt.Sprintf("Command %q is not executable", server.Command)
+		message := commandLabel(server.Command) + " is not executable"
 		return []diag.Finding{checkFinding("MCP_DEP_002", server, message, "")}
 	case lookNotFound:
-		message := fmt.Sprintf("Command %q not found on %s's PATH", server.Command, client)
+		message := fmt.Sprintf("%s not found on %s's PATH", commandLabel(server.Command), client)
 		if fromEnv {
-			message = fmt.Sprintf("Command %q not found on the PATH set in the server's env", server.Command)
+			message = commandLabel(server.Command) + " not found on the PATH set in the server's env"
 		}
 		return []diag.Finding{checkFinding("MCP_DEP_001", server, message, resolution)}
 	case lookBrokenLink:
-		message := fmt.Sprintf("Command %q is a broken link", server.Command)
+		message := commandLabel(server.Command) + " is a broken link"
 		return []diag.Finding{checkFinding("MCP_DEP_001", server, message, resolution)}
 	case lookNotExecutable:
 		if env.GOOS == "windows" && hint.storeAlias && isWindowsStoreAlias(resolved) {
-			message := fmt.Sprintf("Command %q resolves to a Windows Store app execution alias", server.Command)
+			message := commandLabel(server.Command) + " resolves to a Windows Store app execution alias"
 			return []diag.Finding{checkFinding("MCP_DEP_006", server, message, "")}
 		}
-		message := fmt.Sprintf("Command %q is not executable", server.Command)
+		message := commandLabel(server.Command) + " is not executable"
 		if info, err := env.Stat(resolved); err == nil && info.IsDir() {
 			message += " (it is a directory)"
 		}
 		return []diag.Finding{checkFinding("MCP_DEP_002", server, message, "")}
 	case lookRelativeOnly:
-		message := fmt.Sprintf("Command %q may be found only through a relative PATH entry", server.Command)
+		message := commandLabel(server.Command) + " may be found only through a relative PATH entry"
 		return []diag.Finding{checkFinding("MCP_DEP_008", server, message, "")}
 	default:
 		return nil
 	}
+}
+
+func commandLabel(command string) string {
+	if strings.ContainsAny(command, " \t\r\n") {
+		return "Configured command"
+	}
+	return fmt.Sprintf("Command %q", command)
 }
 
 func runtimeHintFor(goos, command string) runtimeHint {
@@ -176,16 +195,16 @@ func runtimeHintFor(goos, command string) runtimeHint {
 func companionFindings(env Env, server clients.Server, resolved, pathList string, hint runtimeHint) []diag.Finding {
 	if env.GOOS != "windows" && hint.needsNode {
 		if _, result := lookPath(env, "node", pathList, ""); result == lookRelativeOnly {
-			message := fmt.Sprintf("%q needs node, which may be found only through a relative PATH entry", server.Command)
+			message := commandLabel(server.Command) + " needs node, which may be found only through a relative PATH entry"
 			return []diag.Finding{checkFinding("MCP_DEP_008", server, message, "")}
 		} else if result != lookFound && result != lookSkipped {
-			message := fmt.Sprintf("%q needs node on the PATH, and node is not found there", server.Command)
+			message := commandLabel(server.Command) + " needs node on the PATH, and node is not found there"
 			return []diag.Finding{checkFinding("MCP_DEP_004", server, message, "")}
 		}
 	}
 	if env.GOOS == "windows" && hint.storeAlias {
 		if isWindowsStoreAlias(resolved) {
-			message := fmt.Sprintf("Command %q resolves to a Windows Store app execution alias", server.Command)
+			message := commandLabel(server.Command) + " resolves to a Windows Store app execution alias"
 			return []diag.Finding{checkFinding("MCP_DEP_006", server, message, "")}
 		}
 	}

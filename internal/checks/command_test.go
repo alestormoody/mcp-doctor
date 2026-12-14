@@ -37,7 +37,7 @@ func TestCmdFindings(t *testing.T) {
 		{name: "desktop gui found", goos: "darwin", client: "claude-desktop", command: "npx", vars: map[string]string{"PATH": "/opt/homebrew/bin"}, files: map[string]string{"/usr/bin/npx": "exe", "/usr/bin/node": "exe"}},
 		{name: "literal env PATH wins", goos: "darwin", client: "claude-desktop", command: "mcpd-x", vars: map[string]string{"PATH": "/shell"}, files: map[string]string{"/opt/homebrew/bin/mcpd-x": "exe"}, mutate: func(s *clients.Server) { s.Env = map[string]diag.Secret{"PATH": diag.NewSecret("/opt/homebrew/bin")} }},
 		{name: "referenced env PATH ignored", goos: "darwin", client: "claude-desktop", command: "mcpd-x", vars: map[string]string{"PATH": "/shell"}, files: map[string]string{"/shell/mcpd-x": "exe"}, mutate: func(s *clients.Server) {
-			s.Env = map[string]diag.Secret{"PATH": diag.NewSecret("/CANARY-PATH")}
+			s.Env = map[string]diag.Secret{"PATH": diag.NewSecret("${PATH}")}
 			s.Refs = []clients.VarRef{{Field: "env.PATH"}}
 		}, want: []string{"MCP_DEP_003"}},
 		{name: "desktop linux shell", goos: "linux", client: "claude-desktop", command: "mcpd-x", vars: map[string]string{"PATH": "/b"}, files: map[string]string{"/b/mcpd-x": "exe"}},
@@ -49,6 +49,10 @@ func TestCmdFindings(t *testing.T) {
 		{name: "windows env Path", goos: "windows", client: "vscode", command: "mcpd-x", vars: map[string]string{"PATH": `C:\shell`}, files: map[string]string{`C:\n\mcpd-x.exe`: "file"}, mutate: func(s *clients.Server) { s.Env = map[string]diag.Secret{"Path": diag.NewSecret(`C:\n`)} }},
 		{name: "windows exact PATH wins duplicate casing", goos: "windows", client: "vscode", command: "mcpd-x", files: map[string]string{`C:\good\mcpd-x.exe`: "file"}, mutate: func(s *clients.Server) {
 			s.Env = map[string]diag.Secret{"Path": diag.NewSecret(`C:\bad`), "PATH": diag.NewSecret(`C:\good`)}
+		}},
+		{name: "windows partial referenced PATH uses literal entry", goos: "windows", client: "vscode", command: "tool", files: map[string]string{`C:\Tools\tool.exe`: "file"}, mutate: func(s *clients.Server) {
+			s.Env = map[string]diag.Secret{"Path": diag.NewSecret(`C:\Tools;${env:Path}`)}
+			s.Refs = []clients.VarRef{{Field: "env.Path"}}
 		}},
 		{name: "windows store alias wins before real python", goos: "windows", client: "vscode", command: "python", vars: map[string]string{"PATH": `C:\Users\u\Microsoft\WindowsApps;C:\Python`}, files: map[string]string{`C:\Users\u\Microsoft\WindowsApps\python.exe`: "alias", `C:\Python\python.exe`: "file"}, want: []string{"MCP_DEP_006"}},
 		{name: "windows UNC command skipped", goos: "windows", client: "vscode", command: `\\server\share\tool.exe`},
@@ -119,6 +123,14 @@ func TestCmdCanariesAreNotReported(t *testing.T) {
 				t.Errorf("finding leaks %q: %+v", canary, finding)
 			}
 		}
+	}
+}
+
+func TestCmdCommandArgumentsAreRedacted(t *testing.T) {
+	s := srv("codex", "docs", "stdio", "mcp-server --token CANARY-COMMAND-SECRET")
+	got := commandFindings(fakeEnv("linux", map[string]string{"PATH": "/bin"}, nil), s)
+	if len(got) != 1 || strings.Contains(got[0].Message, "CANARY-COMMAND-SECRET") {
+		t.Fatalf("command finding leaked configured arguments: %+v", got)
 	}
 }
 

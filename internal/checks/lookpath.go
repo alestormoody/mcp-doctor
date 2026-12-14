@@ -107,7 +107,7 @@ func inspectPath(env Env, path string) lookResult {
 	}
 	info, err := env.Stat(path)
 	if err == nil {
-		if env.GOOS == "windows" && isWindowsStoreAlias(path) && !info.Mode().IsRegular() {
+		if env.GOOS == "windows" && isWindowsStoreAlias(path) && !info.Mode().IsRegular() && !info.IsDir() {
 			return lookStoreAlias
 		}
 		if !info.Mode().IsRegular() || env.GOOS != "windows" && !env.Executable(path) {

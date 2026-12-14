@@ -179,7 +179,7 @@ func TestEpTLSVerificationIsBounded(t *testing.T) {
 }
 
 func TestEpInvalidPortSkipped(t *testing.T) {
-	for _, rawURL := range []string{"http://h.example:0", "https://h.example:65536"} {
+	for _, rawURL := range []string{"http://h.example:0", "https://h.example:65536", "https://h.example:abc", "https://h.example:-1"} {
 		t.Run(rawURL, func(t *testing.T) {
 			targets, uses := endpointTargets([]clients.Server{epServer("bad-port", "http", rawURL)})
 			if len(targets) != 0 || len(uses) != 1 || uses[0].target != -1 {
