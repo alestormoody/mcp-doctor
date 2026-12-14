@@ -3,7 +3,7 @@
 `mcp-doctor servers` and `mcp-doctor validate` read the config files that
 [`mcp-doctor clients`](clients.md) finds, parse them (JSON, JSONC or TOML, per client) and
 report what they contain. Both are read-only: files are read, never changed, and no MCP
-server is started. Neither takes arguments or flags.
+server is started. Neither takes arguments. `validate` takes the optional `--endpoints` flag.
 
 ## `mcp-doctor servers`
 
@@ -56,8 +56,19 @@ Files are counted once even when two clients read them (`.mcp.json`). On a machi
 config files the line is `0 files checked, 0 servers, 0 errors, 0 warnings`. Errors count
 ERROR and CRITICAL findings.
 
-Today `validate` checks syntax and structure only. Later releases add more checks, such as
-missing commands, runtimes and environment variables.
+`validate` checks syntax and structure, commands and known runtimes, executable permissions,
+working directories, referenced environment variables and `envFile` paths. See
+[dependency, environment and endpoint checks](dependencies.md) for every finding and its fix.
+It remains read-only and starts no server process.
+
+To also test whether configured remote hosts accept a connection:
+
+```text
+mcp-doctor validate --endpoints
+```
+
+This opens direct TCP connections and, for `https` and `wss`, completes a verified TLS
+handshake. It sends no HTTP request, headers or credentials.
 
 ## Exit codes
 
@@ -72,7 +83,7 @@ Both commands exit with 1 when there is at least one ERROR finding and 0 otherwi
 | `MCP_PARSE_002` | ERROR | Config file has an invalid structure | A value has the wrong type: the file or the servers key is not an object, an entry is not an object, or a field such as `args` is not an array of strings. Only that entry is dropped (the whole file when the top level is wrong). Fix the type at the reported position. |
 | `MCP_PARSE_003` | ERROR | Server has neither a command nor a URL | An entry has no `command` and no `url`, so the client cannot start or reach it. Add one, or remove the entry. The entry is dropped. |
 | `MCP_PARSE_004` | WARNING | Duplicate key | The same key appears twice in a JSON object; the message names the key and the first position. The last one is used, as clients do. Remove the copy you do not want. |
-| `MCP_PARSE_005` | INFO | Unknown or unsupported field in a server entry | An entry has a field this client does not document (often a typo such as `comand`), or a field the file kind does not support (VS Code `inputs`, `envFile`, `dev`, `sandboxEnabled` in `.mcp.json` or `~/.copilot/mcp-config.json`). Check the name; the entry is still listed. |
+| `MCP_PARSE_005` | INFO | Unknown or unsupported field in a server entry | An entry has a field this client does not document (often a typo such as `comand`), or a field the file kind does not support (VS Code `inputs`, `envFile`, `dev`, `sandboxEnabled` in `.mcp.json` or `~/.copilot/mcp-config.json`). Check the name. The finding also appears for entries dropped by `MCP_PARSE_002`, `MCP_PARSE_003` or `MCP_PARSE_008`. |
 | `MCP_PARSE_006` | WARNING | Comments or trailing commas in a plain JSON file | The client reads the file as plain JSON, but it contains comments or trailing commas. The servers are listed, but the client may reject the file. Remove the comments and trailing commas. |
 | `MCP_PARSE_007` | WARNING | Config file too large to parse | The file is larger than 64 MiB and was skipped. Check why the file is so large; for `~/.claude.json` the client keeps history there. |
 | `MCP_PARSE_008` | ERROR | Transport type conflicts with the fields | The transport cannot work: a Claude Code entry has a `url` but no `type` (Claude Code then reads it as stdio), a `stdio` entry has only a `url`, an `http`/`sse`/`ws` entry has no `url`, or the `type` value is not one the client accepts. Set the right `type` or the missing field. The entry is dropped. |
@@ -81,6 +92,8 @@ Both commands exit with 1 when there is at least one ERROR finding and 0 otherwi
 
 Discovery findings (`MCP_DISC_001`, `MCP_DISC_002`) are described in
 [clients](clients.md#findings).
+Dependency, environment and network findings are described in
+[dependency checks](dependencies.md#findings).
 
 ## Positions and messages
 
