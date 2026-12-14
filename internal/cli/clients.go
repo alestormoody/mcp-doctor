@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"runtime"
 	"strings"
@@ -10,12 +11,28 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/alestormoody/mcp-doctor/internal/checks"
 	"github.com/alestormoody/mcp-doctor/internal/clients"
 	"github.com/alestormoody/mcp-doctor/internal/diag"
 )
 
 // discoverEnv is the test seam: tests replace it to point discovery at temp dirs.
 var discoverEnv = osEnv
+
+// checksEnv and endpointNet are test seams for static and opt-in network checks.
+var checksEnv = osChecksEnv
+var endpointNet = osNet
+
+func osChecksEnv() checks.Env {
+	return checks.Env{
+		GOOS: runtime.GOOS, LookupEnv: os.LookupEnv,
+		Stat: os.Stat, Lstat: os.Lstat, Executable: executable,
+	}
+}
+
+func osNet() checks.Net {
+	return checks.Net{Dial: (&net.Dialer{Timeout: checks.EndpointTimeout}).DialContext}
+}
 
 // osEnv is the only place the real filesystem and environment are wired into discovery.
 // An unresolvable home or working directory becomes "" and is reported as MCP_DISC_002.

@@ -6,25 +6,35 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/alestormoody/mcp-doctor/internal/checks"
 	"github.com/alestormoody/mcp-doctor/internal/clients"
 	"github.com/alestormoody/mcp-doctor/internal/diag"
 )
 
 func newValidateCmd(exit *int) *cobra.Command {
-	return &cobra.Command{
+	var endpoints bool
+	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Check every client's MCP config files for syntax and structure problems",
 		Long: "Check the MCP config files of every supported AI client for syntax and structure problems,\n" +
-			"and report each one with its file position. Values from the files are never shown.\n\n" +
+			"then check server dependencies and environment references. Values from the files are never shown.\n\n" +
 			"Read-only: files are read, never changed, and no server is started.\n" +
-			"More checks arrive in later releases.",
+			"With --endpoints, connect to each remote server's host to check it is reachable (TCP,\n" +
+			"plus a TLS handshake for https); no request is sent. Without it, validate opens no network connection.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			results, servers, findings := clients.Load(discoverEnv())
+			env := checksEnv()
+			findings = append(findings, checks.Run(env, servers)...)
+			if endpoints {
+				findings = append(findings, checks.Endpoints(cmd.Context(), env, endpointNet(), servers)...)
+			}
 			*exit = diag.ExitCode(findings)
 			return renderValidate(cmd.OutOrStdout(), results, servers, findings)
 		},
 	}
+	cmd.Flags().BoolVar(&endpoints, "endpoints", false, "check remote endpoint reachability without sending a request")
+	return cmd
 }
 
 func renderValidate(out io.Writer, results []clients.Result, servers []clients.Server, findings []diag.Finding) error {
