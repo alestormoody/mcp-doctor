@@ -137,6 +137,41 @@ func TestEpTimeoutBound(t *testing.T) {
 	}
 }
 
+func TestEpTLSVerificationIsBounded(t *testing.T) {
+	client, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	release := make(chan struct{})
+	defer close(release)
+	start := time.Now()
+	got := Endpoints(context.Background(), Env{}, Net{
+		Timeout: 40 * time.Millisecond,
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return client, nil
+		},
+		Handshake: func(context.Context, net.Conn, string, *x509.CertPool) error {
+			<-release // simulates a platform verifier that ignores context cancellation
+			return nil
+		},
+	}, []clients.Server{epServer("tls", "http", "https://h.example")})
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("Endpoints took %s, want a bounded TLS verification", elapsed)
+	}
+	if len(got) != 1 || got[0].Code != "MCP_NET_003" {
+		t.Fatalf("Endpoints() = %+v, want MCP_NET_003", got)
+	}
+}
+
+func TestEpInvalidPortSkipped(t *testing.T) {
+	for _, rawURL := range []string{"http://h.example:0", "https://h.example:65536"} {
+		t.Run(rawURL, func(t *testing.T) {
+			targets, uses := endpointTargets([]clients.Server{epServer("bad-port", "http", rawURL)})
+			if len(targets) != 0 || len(uses) != 0 {
+				t.Fatalf("endpointTargets(%q) = %v, %v; want skipped", rawURL, targets, uses)
+			}
+		})
+	}
+}
+
 func TestEpProxyNote(t *testing.T) {
 	dial := func(context.Context, string, string) (net.Conn, error) {
 		return nil, errors.New("refused")

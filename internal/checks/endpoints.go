@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,9 +21,10 @@ const EndpointTimeout = 5 * time.Second
 
 // Net supplies the only network access used by this package.
 type Net struct {
-	Dial    func(ctx context.Context, network, addr string) (net.Conn, error)
-	RootCAs *x509.CertPool
-	Timeout time.Duration
+	Dial      func(ctx context.Context, network, addr string) (net.Conn, error)
+	Handshake func(ctx context.Context, conn net.Conn, host string, roots *x509.CertPool) error
+	RootCAs   *x509.CertPool
+	Timeout   time.Duration
 }
 
 type endpointTarget struct {
@@ -119,7 +121,7 @@ func endpointTargets(servers []clients.Server) ([]endpointTarget, []endpointUse)
 			continue
 		}
 		host := strings.ToLower(u.Hostname())
-		if host == "" {
+		if host == "" || !validEndpointPort(port) {
 			continue
 		}
 		target := endpointTarget{mode: mode, host: host, port: port}
@@ -134,6 +136,11 @@ func endpointTargets(servers []clients.Server) ([]endpointTarget, []endpointUse)
 	return targets, uses
 }
 
+func validEndpointPort(port string) bool {
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
+}
+
 func checkEndpoint(parent context.Context, nw Net, timeout time.Duration, target endpointTarget) endpointResult {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
@@ -146,18 +153,31 @@ func checkEndpoint(parent context.Context, nw Net, timeout time.Duration, target
 		return endpointResult{}
 	}
 
-	tlsConn := tls.Client(conn, &tls.Config{
-		ServerName: target.host,
-		RootCAs:    nw.RootCAs,
-		MinVersion: tls.VersionTLS12,
-	})
-	err = tlsConn.HandshakeContext(ctx)
+	handshakeFn := nw.Handshake
+	if handshakeFn == nil {
+		handshakeFn = tlsHandshake
+	}
+	handshake := make(chan error, 1)
+	go func() { handshake <- handshakeFn(ctx, conn, target.host, nw.RootCAs) }()
+	select {
+	case err = <-handshake:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
 	if err != nil {
 		_ = conn.Close()
 		return endpointResult{err: err, handshake: true}
 	}
-	_ = tlsConn.Close()
+	_ = conn.Close()
 	return endpointResult{handshake: true}
+}
+
+func tlsHandshake(ctx context.Context, conn net.Conn, host string, roots *x509.CertPool) error {
+	return tls.Client(conn, &tls.Config{
+		ServerName: host,
+		RootCAs:    roots,
+		MinVersion: tls.VersionTLS12,
+	}).HandshakeContext(ctx)
 }
 
 func endpointError(result endpointResult, label string, timeout time.Duration) (string, string) {
