@@ -170,8 +170,8 @@ func TestRunSkips(t *testing.T) {
 	}
 	servers[2].Disabled = true
 	servers[3].Shadowed = true
-	if got := Run(fakeEnv("linux", nil, nil), servers); len(got) != 0 {
-		t.Errorf("Run() = %+v, want no findings from stubs", got)
+	if got := Run(fakeEnv("linux", map[string]string{"PATH": "/bin"}, map[string]string{"/bin/tool": "exe"}), servers); len(got) != 0 {
+		t.Errorf("Run() = %+v, want no findings", got)
 	}
 }
 
