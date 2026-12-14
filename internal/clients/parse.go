@@ -178,6 +178,9 @@ func problemFinding(client string, f File, p config.Problem) diag.Finding {
 	code, msg := "MCP_PARSE_001", "Syntax error: "+p.Message
 	switch p.Kind {
 	case config.KindSyntax:
+		if p.Message == config.MsgSyntax {
+			msg = "Syntax error"
+		}
 	case config.KindType:
 		code, msg = "MCP_PARSE_002", "Invalid structure: "+p.Message
 	case config.KindDuplicate:
@@ -346,7 +349,7 @@ func resolveTransport(stated string, hasCmd, hasURL, urlNeedsType bool, aliases 
 		case hasCmd:
 			return "stdio", true, "", ""
 		case hasURL && urlNeedsType:
-			return "", false, "MCP_PARSE_008", "server has a url but no transport type"
+			return "", false, "MCP_PARSE_008", "Server has a url but no transport type"
 		case hasURL:
 			return "http", true, "", ""
 		}
@@ -357,19 +360,19 @@ func resolveTransport(stated string, hasCmd, hasURL, urlNeedsType bool, aliases 
 		t = a
 	}
 	if !slices.Contains(allowed, t) {
-		return "", false, "MCP_PARSE_008", "transport type is not one of: " + strings.Join(allowed, ", ")
+		return "", false, "MCP_PARSE_008", "Transport type is not one of: " + strings.Join(allowed, ", ")
 	}
 	switch t {
 	case "stdio":
 		if !hasCmd {
 			if hasURL {
-				return t, false, "MCP_PARSE_008", "stdio server has a url but no command"
+				return t, false, "MCP_PARSE_008", "Stdio server has a url but no command"
 			}
 			return t, false, "MCP_PARSE_003", "Server has neither a command nor a url"
 		}
 	case "http", "sse", "ws":
 		if !hasURL {
-			return t, false, "MCP_PARSE_008", t + " server has no url"
+			return t, false, "MCP_PARSE_008", "Transport " + t + " needs a url"
 		}
 	}
 	return t, false, "", ""

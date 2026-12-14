@@ -60,27 +60,33 @@ func claudeDesktopServers(f File, src []byte) ([]Server, []diag.Finding) {
 	fds = append(fds, efds...)
 	var servers []Server
 	for _, e := range entries {
+		s := Server{Name: e.Name, Source: e.Src, Unknown: e.unknown("command", "args", "env"), raw: &e.raw}
+		unknown := func() {
+			if len(s.Unknown) > 0 {
+				fds = append(fds, unknownFinding(id, s, s.Unknown, ""))
+			}
+		}
 		cmd, fd1 := e.str("command")
 		args, fd2 := e.strs("args")
 		env, fd3 := e.strMap("env")
 		if fd := cdFirst(fd1, fd2, fd3); fd != nil {
 			fds = append(fds, *fd)
+			unknown()
 			continue
 		}
 		u, _ := e.str("url") // undocumented: a wrong type is not this client's structure error
 		t, inferred, code, msg := resolveTransport("", cmd != "", u != "", false, nil, "stdio", "http")
 		if code != "" {
 			fds = append(fds, parseFinding(code, id, e.Name, e.Src.Position(), msg))
+			unknown()
 			continue
 		}
-		s := Server{Name: e.Name, Source: e.Src, Transport: t, TransportInferred: inferred, Command: cmd,
-			Args: cdSecrets(args), Env: cdSecretMap(env), Unknown: e.unknown("command", "args", "env"), raw: &e.raw}
+		s.Transport, s.TransportInferred, s.Command = t, inferred, cmd
+		s.Args, s.Env = cdSecrets(args), cdSecretMap(env)
 		if u != "" {
 			s.URL = diag.NewSecret(u)
 		}
-		if len(s.Unknown) > 0 {
-			fds = append(fds, unknownFinding(id, s, s.Unknown, ""))
-		}
+		unknown()
 		servers = append(servers, s)
 	}
 	return servers, fds

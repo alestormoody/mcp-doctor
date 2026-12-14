@@ -104,6 +104,23 @@ func TestCodexParseIncomplete(t *testing.T) {
 	}
 }
 
+func TestCodexDroppedUnknown(t *testing.T) {
+	cases := []struct{ name, src, code string }{
+		{"missing target", "[mcp_servers.a]\ncomand = \"npx\"\n", "MCP_PARSE_003"},
+		{"wrong args type", "[mcp_servers.a]\nargs = 1\ncomand = \"x\"\n", "MCP_PARSE_002"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			ss, _, fds := codexFile(Env{}, jsonFile("/p", FormatTOML, ScopeUser), []byte(tt.src))
+			parseCheckFindings(t, fds)
+			if len(ss) != 0 || len(fds) != 2 || fds[0].Code != tt.code || fds[1].Code != "MCP_PARSE_005" ||
+				!strings.Contains(fds[1].Message, "comand") {
+				t.Errorf("servers %+v findings %+v", ss, fds)
+			}
+		})
+	}
+}
+
 func TestCodexParseCorrupted(t *testing.T) {
 	for _, name := range []string{"corrupted.toml", "dup.toml"} {
 		ss, fds, _ := codexParseFixture(t, name)

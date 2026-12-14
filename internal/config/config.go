@@ -37,6 +37,7 @@ const (
 	MsgChar        = "invalid character"
 	MsgComma       = "missing comma or closing bracket"
 	MsgEscape      = "invalid string escape"
+	MsgString      = "unterminated string"
 	MsgDuplicate   = "duplicate key"
 	MsgValue       = "invalid value"
 	MsgDepth       = "nesting too deep"
@@ -48,7 +49,7 @@ const (
 
 var messages = map[string]bool{
 	MsgEmpty: true, MsgEOF: true, MsgChar: true, MsgComma: true, MsgEscape: true, MsgDuplicate: true,
-	MsgValue: true, MsgDepth: true, MsgType: true, MsgSyntax: true, MsgNonStandard: true, MsgBOM: true,
+	MsgValue: true, MsgString: true, MsgDepth: true, MsgType: true, MsgSyntax: true, MsgNonStandard: true, MsgBOM: true,
 }
 
 var bom = []byte("\xEF\xBB\xBF")
@@ -101,9 +102,13 @@ func syntaxMessage(errText string) string {
 		return MsgDepth
 	case has("already defined", "already exists"):
 		return MsgDuplicate
+	case has("cannot have new lines"):
+		return MsgString
 	case has("escape"):
 		return MsgEscape
-	case has("after object key", "after array element", "expected"):
+	case has("at start of value"):
+		return MsgValue
+	case has("after object key", "after array element", "expected", "is incomplete"):
 		return MsgComma
 	case has("invalid character", "invalid literal"):
 		return MsgChar

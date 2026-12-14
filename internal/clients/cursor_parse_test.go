@@ -93,7 +93,7 @@ func TestCursorParseIncomplete(t *testing.T) {
 	if parseCodes(fds) != "MCP_PARSE_008,MCP_PARSE_005,MCP_PARSE_002" {
 		t.Fatalf("findings %+v", fds)
 	}
-	if fds[0].Server != "nocmd" || fds[0].Source != "/p:3:5" || fds[0].Message != "stdio server has a url but no command" {
+	if fds[0].Server != "nocmd" || fds[0].Source != "/p:3:5" || fds[0].Message != "Stdio server has a url but no command" {
 		t.Errorf("008 = %+v", fds[0])
 	}
 	if fds[1].Server != "typo" || fds[1].Message != "Unknown field(s): comand" {
@@ -104,6 +104,23 @@ func TestCursorParseIncomplete(t *testing.T) {
 	}
 	if len(ss) != 1 || ss[0].Name != "typo" || !reflect.DeepEqual(ss[0].Unknown, []string{"comand"}) {
 		t.Errorf("servers %+v", ss)
+	}
+}
+
+func TestCursorDroppedUnknown(t *testing.T) {
+	cases := []struct{ name, src, code string }{
+		{"missing target", `{"mcpServers":{"a":{"comand":"npx"}}}`, "MCP_PARSE_003"},
+		{"wrong args type", `{"mcpServers":{"a":{"args":1,"comand":"x"}}}`, "MCP_PARSE_002"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			ss, fds := cursorFile(jsonFile("/p", FormatJSON, ScopeUser), []byte(tt.src))
+			parseCheckFindings(t, fds)
+			if len(ss) != 0 || len(fds) != 2 || fds[0].Code != tt.code || fds[1].Code != "MCP_PARSE_005" ||
+				!strings.Contains(fds[1].Message, "comand") {
+				t.Errorf("servers %+v findings %+v", ss, fds)
+			}
+		})
 	}
 }
 

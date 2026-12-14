@@ -73,6 +73,17 @@ func TestSyntaxMessage(t *testing.T) {
 		{"invalid character 'x' looking for beginning of value", MsgChar},
 		{"invalid literal: CANARY-abcdef", MsgChar},
 		{"invalid number", MsgValue},
+		{"toml: basic strings cannot have new lines", MsgString},
+		{"toml: literal strings cannot have new lines", MsgString},
+		{"toml: unexpected character U+0043 'C' at start of value", MsgValue},
+		{"toml: unexpected character U+000A at start of value", MsgValue},
+		{"toml: array is incomplete", MsgComma},
+		{"toml: inline table is incomplete", MsgComma},
+		{"toml: expected ']' to close table name", MsgComma},
+		{"toml: expected '=' after key", MsgComma},
+		{"toml: expected newline but got U+0062 'b'", MsgComma},
+		{"toml: invalid character at start of key: U+003D '='", MsgChar},
+		{"toml: invalid escape character U+0071 'q'", MsgEscape},
 		{"something else CANARY-abcdef", MsgSyntax},
 		{"", MsgSyntax},
 	}
@@ -84,5 +95,45 @@ func TestSyntaxMessage(t *testing.T) {
 		if strings.Contains(got, "CANARY") || !messages[got] {
 			t.Errorf("syntaxMessage(%q) = %q is not a fixed message", tt.in, got)
 		}
+	}
+}
+
+func TestMsgTOMLSnippets(t *testing.T) {
+	snippets := map[string][]byte{
+		"table header":       []byte("[mcp_servers.x\ncommand = \"a"),
+		"bare value":         []byte("a = CANARY\n"),
+		"missing value":      []byte("a = \n"),
+		"bad escape":         []byte("a = \"x\\q\"\n"),
+		"incomplete array":   []byte("a = [1,\n"),
+		"incomplete table":   []byte("a = {b = 1\n"),
+		"space in key":       []byte("a b = 1\n"),
+		"empty key":          []byte("= 1\n"),
+		"missing newline":    []byte("a = \"x\" b\n"),
+		"unterminated quote": []byte("a = 'x\n"),
+	}
+	for name, src := range readCorpus(t, tomlDir) {
+		if doc, _ := ParseTOML(src); doc == nil {
+			snippets["fixture/"+name] = src
+		}
+	}
+	for name, src := range snippets {
+		t.Run(name, func(t *testing.T) {
+			doc, probs := ParseTOML(src)
+			if doc != nil {
+				t.Fatal("doc != nil on a syntax error")
+			}
+			var syntax []Problem
+			for _, p := range probs {
+				if p.Kind == KindSyntax {
+					syntax = append(syntax, p)
+				}
+			}
+			if len(syntax) != 1 {
+				t.Fatalf("syntax problems = %+v, want exactly one", syntax)
+			}
+			if syntax[0].Message == MsgSyntax || strings.Contains(syntax[0].Message, "CANARY") {
+				t.Errorf("unsafe or generic syntax message %q", syntax[0].Message)
+			}
+		})
 	}
 }

@@ -16,6 +16,11 @@ secrets such as tokens and API keys.
 - Parser error texts are never passed through, because they can quote file content: findings
   carry the position and a fixed message.
 - Variable references such as `${API_KEY}` are recorded by name and never expanded.
+- Static validation stats command paths and checks whether referenced environment variables
+  are present. Environment values are never printed.
+- `validate --endpoints` opens a TCP connection to each remote host and port. For `https`
+  and `wss`, it also completes a verified TLS handshake. It sends no request or credentials.
+  Without `--endpoints`, validation opens no remote connection.
 - No MCP server is started.
 
 ## Controls in place

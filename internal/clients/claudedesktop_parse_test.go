@@ -99,6 +99,23 @@ func TestClaudeDesktopParseIncomplete(t *testing.T) {
 	}
 }
 
+func TestClaudeDesktopDroppedUnknown(t *testing.T) {
+	cases := []struct{ name, src, code string }{
+		{"missing target", `{"mcpServers":{"a":{"comand":"npx"}}}`, "MCP_PARSE_003"},
+		{"wrong args type", `{"mcpServers":{"a":{"args":1,"comand":"x"}}}`, "MCP_PARSE_002"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			ss, fds := claudeDesktopServers(jsonFile("/p", FormatJSON, ScopeUser), []byte(tt.src))
+			parseCheckFindings(t, fds)
+			if len(ss) != 0 || len(fds) != 2 || fds[0].Code != tt.code || fds[1].Code != "MCP_PARSE_005" ||
+				!strings.Contains(fds[1].Message, "comand") {
+				t.Errorf("servers %+v findings %+v", ss, fds)
+			}
+		})
+	}
+}
+
 func TestClaudeDesktopParseCorrupted(t *testing.T) {
 	ss, fds, _ := cdParse(t, "corrupted.json")
 	if len(ss) != 0 || parseCodes(fds) != "MCP_PARSE_001" || !regexp.MustCompile(`^/p:\d+:\d+$`).MatchString(fds[0].Source) {

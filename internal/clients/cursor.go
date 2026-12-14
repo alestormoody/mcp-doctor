@@ -50,6 +50,13 @@ func cursorFile(f File, src []byte) ([]Server, []diag.Finding) {
 	fds = append(fds, efds...)
 	var servers []Server
 	for _, e := range entries {
+		s := Server{Name: e.Name, Source: e.Src,
+			Unknown: e.unknown("type", "command", "args", "env", "envFile", "url", "headers", "auth"), raw: &e.raw}
+		unknown := func() {
+			if len(s.Unknown) > 0 {
+				fds = append(fds, unknownFinding(id, s, s.Unknown, ""))
+			}
+		}
 		typ, fd1 := e.str("type")
 		cmd, fd2 := e.str("command")
 		args, fd3 := e.strs("args")
@@ -61,11 +68,13 @@ func cursorFile(f File, src []byte) ([]Server, []diag.Finding) {
 		_, fd8 := e.decode("auth", "an object with string CLIENT_ID and CLIENT_SECRET", &auth)
 		if fd := cdFirst(fd1, fd2, fd3, fd4, fd5, fd6, fd7, fd8); fd != nil {
 			fds = append(fds, *fd)
+			unknown()
 			continue
 		}
 		t, inferred, code, msg := resolveTransport(typ, cmd != "", u != "", false, nil, "stdio", "http", "sse")
 		if code != "" {
 			fds = append(fds, parseFinding(code, id, e.Name, e.Src.Position(), msg))
+			unknown()
 			continue
 		}
 		refs := colonRefs("command", cmd)
@@ -77,15 +86,12 @@ func cursorFile(f File, src []byte) ([]Server, []diag.Finding) {
 		refs = append(refs, cursorMapRefs("headers", headers)...)
 		refs = append(refs, colonRefs("auth.CLIENT_ID", auth.ClientID)...)
 		refs = append(refs, colonRefs("auth.CLIENT_SECRET", auth.ClientSecret)...)
-		s := Server{Name: e.Name, Source: e.Src, Transport: t, TransportInferred: inferred, Command: cmd,
-			Args: cdSecrets(args), Env: cdSecretMap(env), Headers: cdSecretMap(headers), EnvFile: envFile, Refs: refs,
-			Unknown: e.unknown("type", "command", "args", "env", "envFile", "url", "headers", "auth"), raw: &e.raw}
+		s.Transport, s.TransportInferred, s.Command = t, inferred, cmd
+		s.Args, s.Env, s.Headers, s.EnvFile, s.Refs = cdSecrets(args), cdSecretMap(env), cdSecretMap(headers), envFile, refs
 		if u != "" {
 			s.URL = diag.NewSecret(u)
 		}
-		if len(s.Unknown) > 0 {
-			fds = append(fds, unknownFinding(id, s, s.Unknown, ""))
-		}
+		unknown()
 		servers = append(servers, s)
 	}
 	return servers, fds

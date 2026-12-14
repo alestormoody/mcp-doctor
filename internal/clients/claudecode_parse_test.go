@@ -118,7 +118,7 @@ func TestClaudeCodeParseIncomplete(t *testing.T) {
 			t.Errorf("finding %d server %q, want %q", i, fds[i].Server, name)
 		}
 	}
-	if !strings.Contains(fds[1].Message, "no transport type") || !strings.Contains(fds[2].Message, "no url") {
+	if !strings.Contains(fds[1].Message, "no transport type") || !strings.Contains(fds[2].Message, "needs a url") {
 		t.Errorf("008 messages: %q / %q", fds[1].Message, fds[2].Message)
 	}
 	// 002 positioned at the args value
@@ -142,6 +142,23 @@ func TestClaudeCodeParseIncomplete(t *testing.T) {
 	}
 	if !reflect.DeepEqual(ss[0].Unknown, []string{"comand"}) || ss[0].Command != "y" {
 		t.Errorf("typo: %+v", ccViews(ss[:1]))
+	}
+}
+
+func TestClaudeCodeDroppedUnknown(t *testing.T) {
+	cases := []struct{ name, src, code string }{
+		{"missing target", `{"mcpServers":{"a":{"comand":"npx"}}}`, "MCP_PARSE_003"},
+		{"wrong args type", `{"mcpServers":{"a":{"args":1,"comand":"x"}}}`, "MCP_PARSE_002"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			ss, _, fds := claudeCodeFile(fakeEnv("linux", nil), jsonFile("/p", FormatJSON, ScopeProject), []byte(tt.src))
+			parseCheckFindings(t, fds)
+			if len(ss) != 0 || len(fds) != 2 || fds[0].Code != tt.code || fds[1].Code != "MCP_PARSE_005" ||
+				!strings.Contains(fds[1].Message, "comand") {
+				t.Errorf("servers %+v findings %+v", ss, fds)
+			}
+		})
 	}
 }
 

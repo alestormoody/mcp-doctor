@@ -158,6 +158,17 @@ func codexFile(_ Env, f File, src []byte) ([]Server, *config.TOMLDoc, []diag.Fin
 				fmt.Sprintf("Invalid structure: server %q is not a table", name)))
 			continue
 		}
+		for k := range entry {
+			if !slices.Contains(codexFields, k) {
+				s.Unknown = append(s.Unknown, k)
+			}
+		}
+		slices.Sort(s.Unknown)
+		unknown := func() {
+			if len(s.Unknown) > 0 {
+				fds = append(fds, unknownFinding(client, s, s.Unknown, ""))
+			}
+		}
 		bad := func(field, want string) {
 			pos := at("mcp_servers", name, field)
 			if l, _ := doc.Pos("mcp_servers", name, field); l == 0 {
@@ -167,23 +178,17 @@ func codexFile(_ Env, f File, src []byte) ([]Server, *config.TOMLDoc, []diag.Fin
 				fmt.Sprintf("Invalid structure: %q must be %s", field, want)))
 		}
 		if !codexEntry(&s, entry, bad) {
+			unknown()
 			continue
 		}
 		t, inferred, code, msg := resolveTransport("", s.Command != "", s.URL.Reveal() != "", false, nil, "stdio", "http")
 		if code != "" {
 			fds = append(fds, parseFinding(code, client, name, s.Source.Position(), msg))
+			unknown()
 			continue
 		}
 		s.Transport, s.TransportInferred = t, inferred
-		for k := range entry {
-			if !slices.Contains(codexFields, k) {
-				s.Unknown = append(s.Unknown, k)
-			}
-		}
-		slices.Sort(s.Unknown)
-		if len(s.Unknown) > 0 {
-			fds = append(fds, unknownFinding(client, s, s.Unknown, ""))
-		}
+		unknown()
 		if raw := doc.Bytes("mcp_servers", name); raw != nil {
 			b := bytes.Clone(raw)
 			s.raw = &b

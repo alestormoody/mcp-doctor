@@ -1,14 +1,20 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/alestormoody/mcp-doctor/internal/checks"
 	"github.com/alestormoody/mcp-doctor/internal/clients"
 )
+
+var testVars map[string]string
 
 // withEnv points discovery at real temp dirs (home path has a space and non-ASCII) and returns home and cwd.
 func withEnv(t *testing.T) (home, cwd string) {
@@ -21,8 +27,10 @@ func withEnv(t *testing.T) (home, cwd string) {
 
 func setEnv(t *testing.T, root, home, cwd string) {
 	t.Helper()
-	saved := discoverEnv
-	t.Cleanup(func() { discoverEnv = saved })
+	savedDiscover, savedChecks, savedNet, savedVars := discoverEnv, checksEnv, endpointNet, testVars
+	t.Cleanup(func() {
+		discoverEnv, checksEnv, endpointNet, testVars = savedDiscover, savedChecks, savedNet, savedVars
+	})
 	env := osEnv()
 	env.Home, env.Cwd = home, cwd
 	env.Getenv = func(k string) string {
@@ -32,6 +40,47 @@ func setEnv(t *testing.T, root, home, cwd string) {
 		return ""
 	}
 	discoverEnv = func() clients.Env { return env }
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	testVars = map[string]string{"PATH": bin}
+	checksEnv = func() checks.Env {
+		checkEnv := osChecksEnv()
+		checkEnv.LookupEnv = func(key string) (string, bool) {
+			value, ok := testVars[key]
+			return value, ok
+		}
+		return checkEnv
+	}
+	endpointNet = func() checks.Net {
+		return checks.Net{Dial: func(context.Context, string, string) (net.Conn, error) {
+			t.Errorf("socket opened without --endpoints")
+			return nil, errors.New("unexpected dial")
+		}}
+	}
+}
+
+// tool creates a harmless executable in the isolated test PATH; it is never run.
+func tool(t *testing.T, name string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(testVars["PATH"], name)
+	if err := os.WriteFile(path, []byte("not run"), 0o755); err != nil { //nolint:gosec // executable permission is the behavior under test
+		t.Fatal(err)
+	}
+	return path
+}
+
+// setVar adds a variable to the isolated environment used by static checks.
+func setVar(t *testing.T, key, value string) {
+	t.Helper()
+	if testVars == nil {
+		t.Fatal("setVar called before withEnv")
+	}
+	testVars[key] = value
 }
 
 func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
