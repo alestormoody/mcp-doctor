@@ -199,6 +199,33 @@ func TestVSCodeParseIncomplete(t *testing.T) {
 	}
 }
 
+func TestVSCodeDroppedUnknown(t *testing.T) {
+	cases := []struct{ name, src, code string }{
+		{"missing target", `{"servers":{"a":{"comand":"npx"}}}`, "MCP_PARSE_003"},
+		{"wrong args type", `{"servers":{"a":{"args":1,"comand":"x"}}}`, "MCP_PARSE_002"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			ss, fds := vscodeFile(Env{}, jsonFile("/p/mcp.json", FormatJSONC, ScopeUser), []byte(tt.src))
+			parseCheckFindings(t, fds)
+			if len(ss) != 0 || len(fds) != 2 || fds[0].Code != tt.code || fds[1].Code != "MCP_PARSE_005" ||
+				!strings.Contains(fds[1].Message, "comand") {
+				t.Errorf("servers %+v findings %+v", ss, fds)
+			}
+		})
+	}
+
+	t.Run("portable unsupported", func(t *testing.T) {
+		src := []byte(`{"mcpServers":{"a":{"args":1,"envFile":"x"}}}`)
+		ss, fds := vscodeFile(Env{}, jsonFile("/p/mcp-config.json", FormatJSON, ScopeUser), src)
+		parseCheckFindings(t, fds)
+		if len(ss) != 0 || len(fds) != 2 || fds[0].Code != "MCP_PARSE_002" || fds[1].Code != "MCP_PARSE_005" ||
+			!strings.Contains(fds[1].Message, "envFile") || !strings.Contains(fds[1].Message, vscodeUnsupported) {
+			t.Errorf("servers %+v findings %+v", ss, fds)
+		}
+	})
+}
+
 func TestVSCodeParseCorrupted(t *testing.T) {
 	ss, fds := vscodeParse(t, "corrupted.jsonc", "/u/mcp.json", FormatJSONC)
 	if len(ss) != 0 || parseCodes(fds) != "MCP_PARSE_001" || !strings.HasPrefix(fds[0].Source, "/u/mcp.json:") {

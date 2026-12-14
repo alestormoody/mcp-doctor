@@ -126,6 +126,13 @@ func claudeCodeServers(f File, scope Scope, label string, obj config.Member) ([]
 	entries, fds := jsonEntries(claudeCodeID, f, scope, label, obj)
 	var out []Server
 	for _, e := range entries {
+		s := Server{Name: e.Name, Source: e.Src, Unknown: e.unknown("type", "command", "args", "env", "url", "headers",
+			"headersHelper", "oauth", "timeout", "alwaysLoad"), raw: &e.raw}
+		unknown := func() {
+			if len(s.Unknown) > 0 {
+				fds = append(fds, unknownFinding(claudeCodeID, s, s.Unknown, ""))
+			}
+		}
 		var bad []diag.Finding
 		str := func(field string) string {
 			v, fd := e.str(field)
@@ -149,15 +156,17 @@ func claudeCodeServers(f File, scope Scope, label string, obj config.Member) ([]
 		env, headers := strMap("env"), strMap("headers")
 		if len(bad) > 0 {
 			fds = append(fds, bad...)
+			unknown()
 			continue
 		}
 		t, inferred, code, msg := resolveTransport(typ, cmd != "", url != "", true,
 			map[string]string{"streamable-http": "http"}, "stdio", "http", "sse", "ws", "sdk")
 		if code != "" {
 			fds = append(fds, parseFinding(code, claudeCodeID, e.Name, e.Src.Position(), msg))
+			unknown()
 			continue
 		}
-		s := Server{Name: e.Name, Source: e.Src, Transport: t, TransportInferred: inferred, Command: cmd, raw: &e.raw}
+		s.Transport, s.TransportInferred, s.Command = t, inferred, cmd
 		s.Refs = dollarRefs("command", cmd)
 		for i, a := range args {
 			s.Args = append(s.Args, diag.NewSecret(a))
@@ -169,10 +178,7 @@ func claudeCodeServers(f File, scope Scope, label string, obj config.Member) ([]
 			s.Refs = append(s.Refs, dollarRefs("url", url)...)
 		}
 		s.Headers, s.Refs = claudeCodeSecrets("headers", headers, s.Refs)
-		if s.Unknown = e.unknown("type", "command", "args", "env", "url", "headers", "headersHelper",
-			"oauth", "timeout", "alwaysLoad"); s.Unknown != nil {
-			fds = append(fds, unknownFinding(claudeCodeID, s, s.Unknown, ""))
-		}
+		unknown()
 		out = append(out, s)
 	}
 	return out, fds

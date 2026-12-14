@@ -134,9 +134,6 @@ func vscodeFile(_ Env, f File, src []byte) ([]Server, []diag.Finding) {
 	for _, e := range entries {
 		s, ok, sfds := vscodeServer(e, known, aliases, portable)
 		fds = append(fds, sfds...)
-		if !ok {
-			continue
-		}
 		var unknown, unsup []string
 		for _, n := range s.Unknown {
 			if slices.Contains(unsupported, n) {
@@ -150,6 +147,9 @@ func vscodeFile(_ Env, f File, src []byte) ([]Server, []diag.Finding) {
 		}
 		if len(unknown) > 0 {
 			fds = append(fds, unknownFinding(client, s, unknown, ""))
+		}
+		if !ok {
+			continue
 		}
 		for _, r := range s.Refs {
 			if checkInputs && r.Kind == "input" && !inputs[r.Name] {
@@ -165,6 +165,7 @@ func vscodeFile(_ Env, f File, src []byte) ([]Server, []diag.Finding) {
 // vscodeServer decodes one entry; ok is false when a 002/003/008 drops it.
 func vscodeServer(e jsonEntry, known []string, aliases map[string]string, portable bool) (Server, bool, []diag.Finding) {
 	var fds []diag.Finding
+	s := Server{Name: e.Name, Source: e.Src, Unknown: e.unknown(known...), raw: &e.raw}
 	str := func(field string) string {
 		if !slices.Contains(known, field) {
 			return ""
@@ -190,14 +191,14 @@ func vscodeServer(e jsonEntry, known []string, aliases map[string]string, portab
 	}
 	env, headers := strMap("env"), strMap("headers")
 	if fds != nil {
-		return Server{}, false, fds
+		return s, false, fds
 	}
 	t, inferred, code, msg := resolveTransport(typ, cmd != "", url != "", false, aliases, "stdio", "http", "sse")
 	if code != "" {
-		return Server{}, false, []diag.Finding{parseFinding(code, e.Src.Client, e.Name, e.Src.Position(), msg)}
+		return s, false, []diag.Finding{parseFinding(code, e.Src.Client, e.Name, e.Src.Position(), msg)}
 	}
-	s := Server{Name: e.Name, Source: e.Src, Transport: t, TransportInferred: inferred, Command: cmd,
-		URL: diag.NewSecret(url), Cwd: cwd, EnvFile: envFile, Unknown: e.unknown(known...), raw: &e.raw}
+	s.Transport, s.TransportInferred, s.Command = t, inferred, cmd
+	s.URL, s.Cwd, s.EnvFile = diag.NewSecret(url), cwd, envFile
 	for _, a := range args {
 		s.Args = append(s.Args, diag.NewSecret(a))
 	}
