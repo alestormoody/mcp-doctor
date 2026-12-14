@@ -3,6 +3,7 @@ package checks
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,7 +48,7 @@ func TestEnvvRefs(t *testing.T) {
 			s.Env = map[string]diag.Secret{"SECRET": diag.NewSecret("CANARY-ENV")}
 			s.Headers = map[string]diag.Secret{"X-Secret": diag.NewSecret("CANARY-HEADER")}
 			got := envFindings(fakeEnv("linux", tc.vars, nil), s)
-			if codes := codesOf(got); !envvEqualStrings(codes, tc.wantCodes) {
+			if codes := codesOf(got); !slices.Equal(codes, tc.wantCodes) {
 				t.Fatalf("codes = %v, want %v; findings: %+v", codes, tc.wantCodes, got)
 			}
 			for i, fd := range got {
@@ -96,7 +97,7 @@ func TestEnvvRun(t *testing.T) {
 			envCodes = append(envCodes, fd.Code)
 		}
 	}
-	if !envvEqualStrings(envCodes, []string{"MCP_ENV_001"}) {
+	if !slices.Equal(envCodes, []string{"MCP_ENV_001"}) {
 		t.Fatalf("environment codes = %v, want [MCP_ENV_001]; findings: %+v", envCodes, got)
 	}
 }
@@ -168,16 +169,4 @@ func TestEnvvEnvFileRealFS(t *testing.T) {
 	if !strings.Contains(got[0].Message, "missing.env") {
 		t.Errorf("message lost filename: %q", got[0].Message)
 	}
-}
-
-func envvEqualStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
