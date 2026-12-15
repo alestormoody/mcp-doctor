@@ -67,7 +67,7 @@ func TestProbe_LegacyFallbackAndRestart(t *testing.T) {
 		}
 	}}
 	result := probeCarrier(context.Background(), transport, testProbeOptions(), true)
-	if result.Error != nil || result.Era != EraLegacy || transport.restarts != 1 {
+	if result.Error != nil || result.Era != EraLegacy || transport.restarts != 1 || transport.protocolVersion != LegacyVersion {
 		t.Fatalf("result/restarts = %+v / %d", result, transport.restarts)
 	}
 	if got, want := transport.methods(), []string{MethodDiscover, MethodInitialize, MethodToolsList}; !reflect.DeepEqual(got, want) {
@@ -424,14 +424,15 @@ func probeRPCError(id, code int64) []byte {
 }
 
 type scriptedCarrier struct {
-	mu            sync.Mutex
-	call          func(wireRequest) ([]byte, wireMeta, error)
-	callContext   func(context.Context, wireRequest) ([]byte, wireMeta, error)
-	requests      []wireRequest
-	notifications []string
-	closeCount    int
-	restarts      int
-	closeErr      error
+	mu              sync.Mutex
+	call            func(wireRequest) ([]byte, wireMeta, error)
+	callContext     func(context.Context, wireRequest) ([]byte, wireMeta, error)
+	requests        []wireRequest
+	notifications   []string
+	closeCount      int
+	restarts        int
+	closeErr        error
+	protocolVersion string
 }
 
 func (s *scriptedCarrier) Call(ctx context.Context, request wireRequest) ([]byte, wireMeta, error) {
@@ -482,6 +483,12 @@ func (s *scriptedCarrier) RestartLegacy() error {
 	defer s.mu.Unlock()
 	s.restarts++
 	return nil
+}
+
+func (s *scriptedCarrier) setProtocolVersion(version string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.protocolVersion = version
 }
 
 func (s *scriptedCarrier) methods() []string {

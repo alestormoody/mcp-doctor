@@ -42,6 +42,20 @@ func TestStdio_Framing(t *testing.T) {
 	}
 }
 
+func TestStdio_SkipsServerNotificationsWithinBound(t *testing.T) {
+	notification := `{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{}}`
+	proc := newFakeOwnedProcess(notification + "\n" + rpcResult(7, `{"ok":true}`) + "\n")
+	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: fakeStarter(proc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = transport.Close() }()
+	body, _, callErr := transport.Call(context.Background(), wireRequest{ID: 7, Method: MethodDiscover, Params: jsonObject(`{}`)})
+	if callErr != nil || string(body) != rpcResult(7, `{"ok":true}`) {
+		t.Fatalf("body/error = %q / %v", body, callErr)
+	}
+}
+
 func TestStdio_Errors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -159,6 +173,26 @@ func TestStdio_LegacyRestart(t *testing.T) {
 	}
 }
 
+func TestStdio_LegacyRestartStopsOnPriorCleanupFailure(t *testing.T) {
+	first := newFakeOwnedProcess("")
+	first.closeErr = errors.New("cleanup failed")
+	starts := 0
+	transport, err := newStdioCarrier(stdioConfig{
+		Spec: processSpec{Command: "fake"}, MaxBytes: 1024,
+		Starter: func(processSpec) (ownedProcess, error) {
+			starts++
+			return first, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = transport.Call(context.Background(), wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
+	if err := transport.RestartLegacy(); err == nil || starts != 1 || first.closeCount != 1 {
+		t.Fatalf("restart=%v starts=%d closes=%d", err, starts, first.closeCount)
+	}
+}
+
 func TestStdio_Redaction(t *testing.T) {
 	canary := "CANARY-STDIO-REDACT"
 	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: canary}, MaxBytes: 16, Starter: func(processSpec) (ownedProcess, error) {
@@ -236,6 +270,7 @@ type fakeOwnedProcess struct {
 	stdout     io.ReadCloser
 	stderr     io.ReadCloser
 	onClose    func()
+	closeErr   error
 	closeCount int
 }
 
@@ -258,7 +293,7 @@ func (p *fakeOwnedProcess) Close() error {
 	if p.onClose != nil {
 		p.onClose()
 	}
-	return nil
+	return p.closeErr
 }
 
 type closeBuffer struct {

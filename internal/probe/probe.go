@@ -18,6 +18,10 @@ type legacyRestarter interface {
 	RestartLegacy() error
 }
 
+type protocolVersionSetter interface {
+	setProtocolVersion(string)
+}
+
 // Probe performs one already-authorized diagnostic probe of server. It neither
 // discovers configuration nor obtains consent, and it never invokes server
 // functionality or follows list cursors.
@@ -145,6 +149,9 @@ func probeCarrier(parent context.Context, transport carrier, options Options, st
 	if decodeErr != nil {
 		result.Error = decodeErr
 		return result
+	}
+	if setter, ok := transport.(protocolVersionSetter); ok {
+		setter.setProtocolVersion(version)
 	}
 	notifyCtx, notifyCancel := context.WithTimeout(ctx, options.HandshakeTimeout)
 	notifyErr := transport.Notify(notifyCtx, legacyInitializedNotification(), []byte(`{}`))

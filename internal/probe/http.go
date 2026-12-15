@@ -24,6 +24,7 @@ var (
 	errHTTPBodyTooLarge = errors.New("HTTP response exceeds configured bound")
 	errRedirectOrigin   = errors.New("redirect target has a different origin")
 	errRedirectLimit    = errors.New("redirect limit exceeded")
+	errRedirectMethod   = errors.New("redirect changed request method")
 )
 
 type httpCarrier struct {
@@ -32,8 +33,9 @@ type httpCarrier struct {
 	client   *http.Client
 	maxBytes int64
 
-	mu        sync.RWMutex
-	sessionID string
+	mu              sync.RWMutex
+	sessionID       string
+	protocolVersion string
 }
 
 type httpOrigin struct {
@@ -66,6 +68,9 @@ func newHTTPCarrier(endpoint diag.Secret, headers map[string]diag.Secret, maxMes
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
 			if len(via) > 3 {
 				return errRedirectLimit
+			}
+			if len(via) == 0 || request.Method != via[0].Method {
+				return errRedirectMethod
 			}
 			if originOf(request.URL) != origin {
 				return errRedirectOrigin
@@ -181,6 +186,9 @@ func (h *httpCarrier) Close() error {
 		return nil
 	}
 	request.Header.Set("Mcp-Session-Id", session)
+	if version := h.version(); version != "" {
+		request.Header.Set("MCP-Protocol-Version", version)
+	}
 	response, err := h.client.Do(request)
 	if err == nil {
 		_ = response.Body.Close()
@@ -196,8 +204,12 @@ func (h *httpCarrier) send(ctx context.Context, httpMethod, rpcMethod string, pa
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
-	if isModernRequest(rpcMethod, payload) {
+	if version := h.version(); version != "" {
+		request.Header.Set("MCP-Protocol-Version", version)
+	} else if isModernRequest(rpcMethod, payload) {
 		request.Header.Set("MCP-Protocol-Version", ModernVersion)
+	}
+	if isModernRequest(rpcMethod, payload) {
 		request.Header.Set("Mcp-Method", rpcMethod)
 	}
 	if session := h.session(); session != "" {
@@ -242,22 +254,26 @@ func (h *httpCarrier) readResponse(response *http.Response, expectedID int64, st
 	case "application/json":
 		body, err := readBounded(response.Body, h.maxBytes)
 		if err != nil {
-			return nil, &Error{Kind: ErrorMalformed, Stage: stage, cause: err}
+			return nil, httpBodyError(stage, err)
 		}
 		return body, nil
 	case "text/event-stream":
-		body, err := readBounded(response.Body, h.maxBytes)
+		message, err := readMatchingSSEMessage(response.Body, expectedID, h.maxBytes)
 		if err != nil {
-			return nil, &Error{Kind: ErrorMalformed, Stage: stage, cause: err}
-		}
-		message, err := matchingSSEMessage(body, expectedID, h.maxBytes)
-		if err != nil {
-			return nil, &Error{Kind: ErrorMalformed, Stage: stage, cause: err}
+			return nil, httpBodyError(stage, err)
 		}
 		return message, nil
 	default:
 		return nil, &Error{Kind: ErrorMalformed, Stage: stage}
 	}
+}
+
+func httpBodyError(stage Stage, err error) *Error {
+	kind := ErrorMalformed
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		kind = ErrorTimeout
+	}
+	return &Error{Kind: kind, Stage: stage, cause: err}
 }
 
 func readBounded(reader io.Reader, maxBytes int64) ([]byte, error) {
@@ -273,8 +289,12 @@ func readBounded(reader io.Reader, maxBytes int64) ([]byte, error) {
 }
 
 func matchingSSEMessage(body []byte, expectedID int64, maxBytes int64) ([]byte, error) {
-	scanner := bufio.NewScanner(bytes.NewReader(body))
-	scanner.Buffer(make([]byte, 1024), len(body)+1)
+	return readMatchingSSEMessage(bytes.NewReader(body), expectedID, maxBytes)
+}
+
+func readMatchingSSEMessage(reader io.Reader, expectedID int64, maxBytes int64) ([]byte, error) {
+	buffered := bufio.NewReaderSize(reader, 4096)
+	var consumed int64
 	var data strings.Builder
 	flush := func() ([]byte, bool, error) {
 		if data.Len() == 0 {
@@ -300,8 +320,13 @@ func matchingSSEMessage(body []byte, expectedID int64, maxBytes int64) ([]byte, 
 		}
 		return message, id == expectedID, nil
 	}
-	for scanner.Scan() {
-		line := strings.TrimSuffix(scanner.Text(), "\r")
+	for {
+		lineBytes, readErr := readBoundedLine(buffered, maxBytes)
+		consumed += int64(len(lineBytes))
+		if consumed > maxBytes {
+			return nil, errHTTPBodyTooLarge
+		}
+		line := strings.TrimSuffix(strings.TrimSuffix(string(lineBytes), "\n"), "\r")
 		if line == "" {
 			message, matched, err := flush()
 			if err != nil {
@@ -310,23 +335,26 @@ func matchingSSEMessage(body []byte, expectedID int64, maxBytes int64) ([]byte, 
 			if matched {
 				return message, nil
 			}
-			continue
+		} else if !strings.HasPrefix(line, ":") && strings.HasPrefix(line, "data:") {
+			value := strings.TrimPrefix(line, "data:")
+			value = strings.TrimPrefix(value, " ")
+			if data.Len() > 0 {
+				data.WriteByte('\n')
+			}
+			data.WriteString(value)
+			if int64(data.Len()) > maxBytes {
+				return nil, errHTTPBodyTooLarge
+			}
 		}
-		if strings.HasPrefix(line, ":") || !strings.HasPrefix(line, "data:") {
-			continue
+		if readErr != nil {
+			if errors.Is(readErr, errStdioLimit) {
+				return nil, errHTTPBodyTooLarge
+			}
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return nil, readErr
 		}
-		value := strings.TrimPrefix(line, "data:")
-		value = strings.TrimPrefix(value, " ")
-		if data.Len() > 0 {
-			data.WriteByte('\n')
-		}
-		data.WriteString(value)
-		if int64(data.Len()) > maxBytes {
-			return nil, errHTTPBodyTooLarge
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
 	}
 	if message, matched, err := flush(); err != nil {
 		return nil, err
@@ -371,6 +399,18 @@ func (h *httpCarrier) session() string {
 func (h *httpCarrier) setSession(session string) {
 	h.mu.Lock()
 	h.sessionID = session
+	h.mu.Unlock()
+}
+
+func (h *httpCarrier) version() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.protocolVersion
+}
+
+func (h *httpCarrier) setProtocolVersion(version string) {
+	h.mu.Lock()
+	h.protocolVersion = version
 	h.mu.Unlock()
 }
 

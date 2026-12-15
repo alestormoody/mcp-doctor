@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"syscall"
@@ -36,27 +37,39 @@ func startProcess(spec processSpec) (ownedProcess, error) {
 	cmd.Dir = spec.Dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
-	stdin, err := cmd.StdinPipe()
+	childStdin, stdin, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("create stdin pipe: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdout, childStdout, err := os.Pipe()
 	if err != nil {
+		_ = childStdin.Close()
 		_ = stdin.Close()
 		return nil, fmt.Errorf("create stdout pipe: %w", err)
 	}
-	stderr, err := cmd.StderrPipe()
+	stderr, childStderr, err := os.Pipe()
 	if err != nil {
+		_ = childStdin.Close()
 		_ = stdin.Close()
 		_ = stdout.Close()
+		_ = childStdout.Close()
 		return nil, fmt.Errorf("create stderr pipe: %w", err)
 	}
+	cmd.Stdin = childStdin
+	cmd.Stdout = childStdout
+	cmd.Stderr = childStderr
 	if err := cmd.Start(); err != nil {
+		_ = childStdin.Close()
 		_ = stdin.Close()
 		_ = stdout.Close()
+		_ = childStdout.Close()
 		_ = stderr.Close()
+		_ = childStderr.Close()
 		return nil, fmt.Errorf("start process: %w", err)
 	}
+	_ = childStdin.Close()
+	_ = childStdout.Close()
+	_ = childStderr.Close()
 
 	proc := &unixProcess{
 		stdin:    stdin,

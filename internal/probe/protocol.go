@@ -243,5 +243,13 @@ func allowsLegacyFallback(probeErr *Error, httpStatus int) bool {
 	if probeErr.Kind == ErrorRPC && probeErr.RPCCode != nil {
 		return *probeErr.RPCCode == -32601
 	}
-	return probeErr.Kind == ErrorHandshake && httpStatus >= 400 && httpStatus < 500 && httpStatus != 401 && httpStatus != 403
+	if probeErr.Kind != ErrorHandshake {
+		return false
+	}
+	switch httpStatus {
+	case 400, 404, 405:
+		return true
+	default:
+		return false
+	}
 }

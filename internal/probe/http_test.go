@@ -105,6 +105,9 @@ func TestHTTP_LegacySessionReuseAndDelete(t *testing.T) {
 			if got := r.Header.Get("Mcp-Session-Id"); got != session {
 				t.Errorf("DELETE session = %q", got)
 			}
+			if got := r.Header.Get("MCP-Protocol-Version"); got != LegacyVersion {
+				t.Errorf("DELETE protocol version = %q", got)
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -126,8 +129,13 @@ func TestHTTP_LegacySessionReuseAndDelete(t *testing.T) {
 				t.Errorf("initial request unexpectedly had session %q", got)
 			}
 			w.Header().Set("Mcp-Session-Id", session)
-		} else if got := r.Header.Get("Mcp-Session-Id"); got != session {
-			t.Errorf("%s session = %q", request.Method, got)
+		} else {
+			if got := r.Header.Get("Mcp-Session-Id"); got != session {
+				t.Errorf("%s session = %q", request.Method, got)
+			}
+			if got := r.Header.Get("MCP-Protocol-Version"); got != LegacyVersion {
+				t.Errorf("%s protocol version = %q", request.Method, got)
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
@@ -141,6 +149,7 @@ func TestHTTP_LegacySessionReuseAndDelete(t *testing.T) {
 	if _, meta, callErr := transport.Call(context.Background(), legacyInitializeRequest(1, LegacyVersion)); callErr != nil || !meta.Session {
 		t.Fatalf("initialize error = %v, meta = %+v", callErr, meta)
 	}
+	transport.setProtocolVersion(LegacyVersion)
 	if notifyErr := transport.Notify(context.Background(), MethodInitialized, json.RawMessage(`{}`)); notifyErr != nil {
 		t.Fatalf("Notify: %v", notifyErr)
 	}
@@ -248,6 +257,31 @@ func TestHTTP_RedirectsStayOnExactOrigin(t *testing.T) {
 		}
 	})
 
+	t.Run("method-changing redirect rejected before authenticated GET", func(t *testing.T) {
+		const headerValue = "CANARY-METHOD-REDIRECT"
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			if r.Method != http.MethodPost {
+				t.Errorf("redirected method = %s", r.Method)
+			}
+			http.Redirect(w, r, "/other", http.StatusFound)
+		}))
+		defer server.Close()
+		transport, err := newHTTPCarrier(diag.NewSecret(server.URL), map[string]diag.Secret{
+			"Authorization": diag.NewSecret(headerValue),
+		}, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion)); callErr == nil {
+			t.Fatal("method-changing redirect succeeded")
+		}
+		if requests.Load() != 1 {
+			t.Fatalf("requests = %d, want only initial POST", requests.Load())
+		}
+	})
+
 	t.Run("cross origin rejects before secret forwarding", func(t *testing.T) {
 		const secret = "CANARY-REDIRECT-SECRET"
 		var received atomic.Bool
@@ -282,6 +316,32 @@ func TestHTTP_RedirectsStayOnExactOrigin(t *testing.T) {
 			t.Fatalf("redirect error leaked details: %v", callErr)
 		}
 	})
+}
+
+func TestHTTP_SSEReturnsBeforeStreamEOF(t *testing.T) {
+	requestDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(requestDone)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	transport, err := newHTTPCarrier(diag.NewSecret(server.URL), nil, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, _, callErr := transport.Call(ctx, modernDiscoverRequest(1, ModernVersion)); callErr != nil {
+		t.Fatalf("Call waited for SSE EOF: %v", callErr)
+	}
+	select {
+	case <-requestDone:
+	case <-time.After(time.Second):
+		t.Fatal("SSE response body was not closed")
+	}
 }
 
 func TestHTTP_BoundsTimeoutAndNoRetry(t *testing.T) {
@@ -393,6 +453,10 @@ func TestHTTP_ClearNonAuthLegacyEvidenceOnly(t *testing.T) {
 		want   bool
 	}{
 		{status: http.StatusNotFound, want: true},
+		{status: http.StatusBadRequest, want: true},
+		{status: http.StatusMethodNotAllowed, want: true},
+		{status: http.StatusRequestTimeout, want: false},
+		{status: http.StatusTooManyRequests, want: false},
 		{status: http.StatusUnauthorized, want: false},
 		{status: http.StatusForbidden, want: false},
 		{status: http.StatusInternalServerError, want: false},

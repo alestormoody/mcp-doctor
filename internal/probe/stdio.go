@@ -29,6 +29,7 @@ type stdioCarrier struct {
 	reader      *bufio.Reader
 	closed      bool
 	processDone bool
+	processErr  error
 	restarted   bool
 }
 
@@ -137,6 +138,7 @@ func (s *stdioCarrier) attach(process ownedProcess) {
 	s.process = process
 	s.reader = bufio.NewReaderSize(process.Stdout(), 4096)
 	s.processDone = false
+	s.processErr = nil
 	s.closed = false
 	go func() {
 		_, _ = io.CopyBuffer(io.Discard, process.Stderr(), make([]byte, 32*1024))
@@ -152,10 +154,11 @@ func (s *stdioCarrier) ready(stage Stage) error {
 
 func (s *stdioCarrier) closeProcess() error {
 	if s.process == nil || s.processDone {
-		return nil
+		return s.processErr
 	}
 	s.processDone = true
-	return s.process.Close()
+	s.processErr = s.process.Close()
+	return s.processErr
 }
 
 func (s *stdioCarrier) write(ctx context.Context, payload []byte, stage Stage) error {
@@ -203,24 +206,32 @@ func (s *stdioCarrier) read(ctx context.Context, expectedID int64, stage Stage) 
 }
 
 func readStdioResponse(reader *bufio.Reader, expectedID, maxBytes int64) ([]byte, error) {
-	var noiseBytes int64
+	var consumed int64
 	for {
 		line, err := readBoundedLine(reader, maxBytes)
 		if err != nil {
 			return nil, err
 		}
+		consumed += int64(len(line))
+		if consumed > maxBytes {
+			return nil, errStdioLimit
+		}
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) == 0 || trimmed[0] != '{' {
-			noiseBytes += int64(len(line))
-			if noiseBytes > maxBytes {
-				return nil, errStdioLimit
-			}
 			continue
 		}
 		var envelope struct {
-			ID json.RawMessage `json:"id"`
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
 		}
-		if err := json.Unmarshal(trimmed, &envelope); err != nil || len(envelope.ID) == 0 {
+		if err := json.Unmarshal(trimmed, &envelope); err != nil || envelope.JSONRPC != "2.0" {
+			return nil, errStdioID
+		}
+		if len(envelope.ID) == 0 && envelope.Method != "" {
+			continue
+		}
+		if len(envelope.ID) == 0 {
 			return nil, errStdioID
 		}
 		var id int64
