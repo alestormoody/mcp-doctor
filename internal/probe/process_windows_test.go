@@ -10,11 +10,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 )
@@ -88,10 +90,6 @@ func TestProcessTree_Windows(t *testing.T) {
 				MaxBytes: 1024,
 			})
 			if err != nil {
-				var protocolErr *Error
-				if errors.As(err, &protocolErr) {
-					t.Fatalf("%v (internal cause: %v)", err, protocolErr.cause)
-				}
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = transport.Close() })
@@ -120,6 +118,20 @@ func TestResolveWindowsCommandBeforeChangingDirectory(t *testing.T) {
 	}
 	if !filepath.IsAbs(resolved) {
 		t.Fatalf("resolved command is not absolute: %q", resolved)
+	}
+}
+
+func TestWindowsEnvironmentBlock(t *testing.T) {
+	block, err := windowsEnvironment([]string{"B=two", "A=one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := utf16.Encode([]rune("A=one\x00B=two\x00\x00"))
+	if !slices.Equal(block, want) {
+		t.Fatalf("environment block = %v, want %v", block, want)
+	}
+	if _, err := windowsEnvironment([]string{"BAD=has\x00nul"}); err == nil {
+		t.Fatal("environment with NUL was accepted")
 	}
 }
 

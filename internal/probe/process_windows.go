@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -287,11 +288,9 @@ func windowsEnvironment(env []string) ([]uint16, error) {
 	slices.SortFunc(env, func(a, b string) int {
 		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
 	})
-	block, err := windows.UTF16FromString(strings.Join(env, "\x00") + "\x00")
-	if err != nil {
-		return nil, fmt.Errorf("encode environment: %w", err)
-	}
-	return block, nil
+	// CreateProcess expects NUL-separated UTF-16 entries followed by an extra
+	// NUL. UTF16FromString cannot be used because it rejects embedded NULs.
+	return utf16.Encode([]rune(strings.Join(env, "\x00") + "\x00\x00")), nil
 }
 
 func (realWindowsProcessOps) createJob() (windows.Handle, error) {
