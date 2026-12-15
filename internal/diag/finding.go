@@ -80,6 +80,14 @@ var registry = []CodeInfo{
 	{Code: "MCP_NET_003", Category: "network", Title: "Endpoint did not answer in time", DefaultSeverity: SeverityWarning},
 	{Code: "MCP_NET_004", Category: "network", Title: "TLS handshake with the endpoint failed", DefaultSeverity: SeverityWarning},
 	{Code: "MCP_NET_005", Category: "network", Title: "Endpoint port is invalid", DefaultSeverity: SeverityWarning},
+	{Code: "MCP_PROT_001", Category: "protocol", Title: "Server could not be started", DefaultSeverity: SeverityError},
+	{Code: "MCP_PROT_002", Category: "protocol", Title: "Protocol transport failed", DefaultSeverity: SeverityError},
+	{Code: "MCP_PROT_003", Category: "protocol", Title: "Protocol request timed out", DefaultSeverity: SeverityError},
+	{Code: "MCP_PROT_004", Category: "protocol", Title: "Server response is not MCP-conformant", DefaultSeverity: SeverityError},
+	{Code: "MCP_PROT_005", Category: "protocol", Title: "Protocol handshake failed", DefaultSeverity: SeverityError},
+	{Code: "MCP_PROT_006", Category: "protocol", Title: "Server returned a JSON-RPC error", DefaultSeverity: SeverityError},
+	{Code: "MCP_AUTH_001", Category: "authentication", Title: "Endpoint requires authentication", DefaultSeverity: SeverityError},
+	{Code: "MCP_PROC_001", Category: "process", Title: "Server process cleanup failed", DefaultSeverity: SeverityError},
 }
 
 var codePattern = regexp.MustCompile(`^MCP_[A-Z]+_[0-9]{3}$`)

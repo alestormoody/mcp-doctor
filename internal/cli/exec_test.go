@@ -1,12 +1,62 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/alestormoody/mcp-doctor/internal/clients"
+	"github.com/alestormoody/mcp-doctor/internal/diag"
+	"github.com/alestormoody/mcp-doctor/internal/probe"
 )
+
+func TestExecStaticCommandsCannotReachTestAuthority(t *testing.T) {
+	for _, args := range [][]string{{"version"}, {"clients"}, {"servers"}, {"validate"}} {
+		calls := 0
+		deps := testDependencies{
+			load: func() ([]clients.Server, []diag.Finding) {
+				t.Fatal("static command reached test loader")
+				return nil, nil
+			},
+			input: &errorReader{err: io.ErrUnexpectedEOF}, interactive: func(io.Reader) bool { return false },
+			ci:    func() bool { return false },
+			probe: func(context.Context, clients.Server, probe.Options) probe.Result { calls++; return probe.Result{} },
+		}
+		var out, errOut bytes.Buffer
+		_ = execute(args, &out, &errOut, deps)
+		if calls != 0 {
+			t.Fatalf("%v reached probe %d times", args, calls)
+		}
+	}
+}
+
+func TestExecuteContextCancellationReachesProbe(t *testing.T) {
+	server := clients.Server{Name: "alpha", Source: clients.Source{Client: "client"}, Transport: "stdio", Command: "safe-command"}
+	probeCanceled := false
+	ctx, cancel := context.WithCancel(context.Background())
+	deps := testDependencies{
+		load:  func() ([]clients.Server, []diag.Finding) { return []clients.Server{server}, nil },
+		input: strings.NewReader(""), interactive: func(io.Reader) bool { return false },
+		ci: func() bool { return false },
+		probe: func(ctx context.Context, _ clients.Server, _ probe.Options) probe.Result {
+			cancel()
+			<-ctx.Done()
+			probeCanceled = true
+			return probe.Result{Error: &probe.Error{Kind: probe.ErrorTimeout, Stage: probe.StageDiscover}}
+		},
+	}
+	defer cancel()
+	var out, errOut bytes.Buffer
+	_ = executeContext(ctx, []string{"test", "--yes", "client:alpha"}, &out, &errOut, deps)
+	if !probeCanceled {
+		t.Fatal("cancelled command context did not reach protocol probe")
+	}
+}
 
 func TestExecutable(t *testing.T) {
 	dir := t.TempDir()

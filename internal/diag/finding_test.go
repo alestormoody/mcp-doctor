@@ -148,3 +148,27 @@ func TestCheckCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestProtocolCodes(t *testing.T) {
+	cases := []struct {
+		code, category, title string
+		severity              Severity
+	}{
+		{"MCP_PROT_001", "protocol", "Server could not be started", SeverityError},
+		{"MCP_PROT_002", "protocol", "Protocol transport failed", SeverityError},
+		{"MCP_PROT_003", "protocol", "Protocol request timed out", SeverityError},
+		{"MCP_PROT_004", "protocol", "Server response is not MCP-conformant", SeverityError},
+		{"MCP_PROT_005", "protocol", "Protocol handshake failed", SeverityError},
+		{"MCP_PROT_006", "protocol", "Server returned a JSON-RPC error", SeverityError},
+		{"MCP_AUTH_001", "authentication", "Endpoint requires authentication", SeverityError},
+		{"MCP_PROC_001", "process", "Server process cleanup failed", SeverityError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.code, func(t *testing.T) {
+			got, ok := Lookup(tc.code)
+			if !ok || got.Category != tc.category || got.Title != tc.title || got.DefaultSeverity != tc.severity {
+				t.Errorf("Lookup(%q) = %+v, %v; want category %q, title %q, severity %q", tc.code, got, ok, tc.category, tc.title, tc.severity)
+			}
+		})
+	}
+}

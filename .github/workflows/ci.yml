@@ -44,6 +44,8 @@ jobs:
       - run: go build ./...
       - run: go vet ./...
       - run: go test ./...
+      - name: Stress process-tree cleanup
+        run: go test ./internal/probe -run TestProcessTree -count=20
       - name: Show C compiler (Windows race prerequisite)
         if: runner.os == 'Windows'
         run: gcc --version
@@ -51,7 +53,10 @@ jobs:
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      # Compatibility jobs still exercise the minimum Go line, but only the
+      # patched stable toolchain is suitable for standard-library vuln gating.
+      - if: matrix.go == 'stable'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   # Secret scanning is OS-independent (it scans git history), so it runs once.
   secrets:

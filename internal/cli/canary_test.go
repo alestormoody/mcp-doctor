@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/alestormoody/mcp-doctor/internal/checks"
+	"github.com/alestormoody/mcp-doctor/internal/clients"
+	"github.com/alestormoody/mcp-doctor/internal/probe"
 )
 
 // TestCanary puts a unique marker in every value position and in syntax-error tokens of all five clients'
@@ -67,6 +70,24 @@ env = { K = "CANARYENV1" }
 	for _, name := range []string{"cc1", "cc2", "cx1", "cx2", "cd1", "cu1", "vs1", "vs2"} {
 		if !strings.Contains(out, " "+name+" ") {
 			t.Errorf("server %s not listed, the check would be vacuous:\n%s", name, out)
+		}
+	}
+}
+
+func TestCanaryTestCommandDoesNotLeakConfiguredValues(t *testing.T) {
+	server := testServer("cursor", "remote", "http")
+	deps := testDeps([]clients.Server{server}, strings.NewReader(""), false, new(int))
+	deps.probe = func(context.Context, clients.Server, probe.Options) probe.Result {
+		return probe.Result{Era: probe.EraModern, ProtocolVersion: probe.ModernVersion, Capabilities: probe.Capabilities{Tools: true}, Lists: []probe.ListOutcome{{Method: probe.MethodToolsList, Count: 1}}}
+	}
+	var out, errOut bytes.Buffer
+	code := execute([]string{"test", "--yes", "cursor:remote"}, &out, &errOut, deps)
+	if code != 0 {
+		t.Fatalf("code=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+	for _, marker := range []string{"CANARYARG", "CANARYENV", "CANARYHEADER", "CANARYUSER", "CANARYPATH", "CANARYQUERY"} {
+		if strings.Contains(out.String()+errOut.String(), marker) {
+			t.Errorf("test leaked %q: out=%q err=%q", marker, out.String(), errOut.String())
 		}
 	}
 }
