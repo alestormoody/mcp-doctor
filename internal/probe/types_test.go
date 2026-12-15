@@ -33,6 +33,11 @@ func TestProbeTypes(t *testing.T) {
 	if opts.MaxMessageBytes <= 0 {
 		t.Errorf("MaxMessageBytes = %d", opts.MaxMessageBytes)
 	}
+	for _, code := range []string{"MCP_PROT_001", "MCP_PROT_002", "MCP_PROT_003", "MCP_PROT_004", "MCP_PROT_005", "MCP_PROT_006", "MCP_AUTH_001", "MCP_PROC_001"} {
+		if resolution, ok := resolutionFor(code); !ok || resolution == "" {
+			t.Errorf("resolutionFor(%q) = %q, %v", code, resolution, ok)
+		}
+	}
 }
 
 func TestProbeErrorRedaction(t *testing.T) {
