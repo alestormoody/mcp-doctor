@@ -242,14 +242,18 @@ func allowsLegacyFallback(probeErr *Error, httpStatus int) bool {
 	if probeErr == nil || probeErr.Stage != StageDiscover {
 		return false
 	}
+	legacyStatus := httpStatus == 400 || httpStatus == 404 || httpStatus == 405
 	if probeErr.Kind == ErrorRPC && probeErr.RPCCode != nil {
-		return *probeErr.RPCCode == -32601
+		return !isModernErrorCode(*probeErr.RPCCode) && (legacyStatus || httpStatus < 300)
 	}
-	if probeErr.Kind != ErrorHandshake {
-		return false
-	}
-	switch httpStatus {
-	case 400, 404, 405:
+	return probeErr.Kind == ErrorHandshake && legacyStatus
+}
+
+// isModernErrorCode reports errors that only a modern server returns. Legacy
+// servers answer an unknown pre-initialize request with any other code.
+func isModernErrorCode(code int64) bool {
+	switch code {
+	case -32020, -32021, -32022: // Header mismatch, missing client capability, unsupported version.
 		return true
 	default:
 		return false

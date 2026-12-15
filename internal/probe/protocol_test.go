@@ -241,6 +241,9 @@ func TestProtocol_List(t *testing.T) {
 
 func TestProtocol_Fallback(t *testing.T) {
 	methodNotFound := int64(-32601)
+	invalidParams := int64(-32602)
+	headerMismatch := int64(-32020)
+	missingCapability := int64(-32021)
 	unsupportedVersion := int64(-32022)
 	tests := []struct {
 		name   string
@@ -249,6 +252,11 @@ func TestProtocol_Fallback(t *testing.T) {
 		want   bool
 	}{
 		{"method not found", &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &methodNotFound}, 0, true},
+		{"other legacy code", &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &invalidParams}, 0, true},
+		{"other legacy code with HTTP 400", &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &invalidParams}, 400, true},
+		{"rate limit with code", &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &invalidParams}, 429, false},
+		{"header mismatch", &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &headerMismatch}, 400, false},
+		{"missing client capability", &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &missingCapability}, 400, false},
 		{"clear HTTP legacy", &Error{Kind: ErrorHandshake, Stage: StageDiscover}, 404, true},
 		{"other legacy HTTP client error", &Error{Kind: ErrorHandshake, Stage: StageDiscover}, 400, true},
 		{"method not allowed", &Error{Kind: ErrorHandshake, Stage: StageDiscover}, 405, true},

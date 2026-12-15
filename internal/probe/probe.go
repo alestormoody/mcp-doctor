@@ -128,7 +128,7 @@ func probeCarrier(parent context.Context, transport carrier, options Options, st
 		modernErr = decodeErr
 	}
 
-	if !shouldFallback(modernErr, modernMeta, stdio) {
+	if !shouldFallback(ctx, modernErr, modernMeta, stdio) {
 		result.Error = modernErr
 		return result
 	}
@@ -227,13 +227,17 @@ func asProbeError(err error, kind ErrorKind, stage Stage) *Error {
 	return &Error{Kind: kind, Stage: stage, cause: err}
 }
 
-func shouldFallback(probeErr *Error, meta wireMeta, stdio bool) bool {
+func shouldFallback(ctx context.Context, probeErr *Error, meta wireMeta, stdio bool) bool {
 	if stdio {
 		if probeErr == nil || probeErr.Stage != StageDiscover {
 			return false
 		}
 		if probeErr.Kind == ErrorTransport {
 			return true
+		}
+		// A silent server may be legacy; a cancelled or expired probe must stop.
+		if probeErr.Kind == ErrorTimeout {
+			return ctx.Err() == nil
 		}
 	}
 	return allowsLegacyFallback(probeErr, meta.HTTPStatus)

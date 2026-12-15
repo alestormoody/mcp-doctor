@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,8 +125,41 @@ func TestProbe_ModernAndLegacyStdioCarrier(t *testing.T) {
 	})
 }
 
+func TestProbe_SilentLegacyStdioServer(t *testing.T) {
+	newSilentProcess := func() *fakeOwnedProcess {
+		reader, writer := io.Pipe()
+		return &fakeOwnedProcess{stdin: &closeBuffer{}, stdout: reader, stderr: io.NopCloser(strings.NewReader("")), onClose: func() { _ = writer.Close() }}
+	}
+	run := func(options Options) (Result, int) {
+		starts := 0
+		transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 4096, Starter: func(processSpec) (ownedProcess, error) {
+			starts++
+			if starts == 1 {
+				return newSilentProcess(), nil
+			}
+			return newFakeOwnedProcess(string(probeRPCResult(2, `{"protocolVersion":"`+LegacyVersion+`","capabilities":{}}`)) + "\n"), nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return probeCarrier(context.Background(), transport, options, true), starts
+	}
+
+	options := testProbeOptions()
+	options.HandshakeTimeout = 100 * time.Millisecond
+	if result, starts := run(options); result.Error != nil || result.Era != EraLegacy || starts != 2 {
+		t.Fatalf("stage timeout result/starts = %+v / %d", result, starts)
+	}
+
+	options.OverallTimeout = 20 * time.Millisecond
+	if result, starts := run(options); result.Error == nil || result.Error.Kind != ErrorTimeout || starts != 1 {
+		t.Fatalf("overall timeout result/starts = %+v / %d", result, starts)
+	}
+}
+
 func TestProbe_FallbackSafetyTable(t *testing.T) {
 	methodNotFound := int64(-32601)
+	invalidParams := int64(-32602)
 	unsupported := int64(-32022)
 	tests := []struct {
 		name      string
@@ -142,6 +176,9 @@ func TestProbe_FallbackSafetyTable(t *testing.T) {
 		{name: "timeout", probeErr: &Error{Kind: ErrorTimeout, Stage: StageDiscover}, wantCalls: 1},
 		{name: "server error", probeErr: &Error{Kind: ErrorTransport, Stage: StageDiscover}, meta: wireMeta{HTTPStatus: 500}, wantCalls: 1},
 		{name: "stdio exited", probeErr: &Error{Kind: ErrorTransport, Stage: StageDiscover}, stdio: true, wantCalls: 2},
+		{name: "stdio timeout", probeErr: &Error{Kind: ErrorTimeout, Stage: StageDiscover}, stdio: true, wantCalls: 2},
+		{name: "stdio invalid params", probeErr: &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &invalidParams}, stdio: true, wantCalls: 2},
+		{name: "stdio unsupported version", probeErr: &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &unsupported}, stdio: true, wantCalls: 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

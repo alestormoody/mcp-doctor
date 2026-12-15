@@ -171,8 +171,10 @@ func (s *stdioCarrier) closeProcess() error {
 
 func (s *stdioCarrier) write(ctx context.Context, payload []byte, stage Stage) error {
 	result := make(chan error, 1)
+	// Bind before starting: a timed-out goroutine may outlive a legacy restart.
+	stdin := s.process.Stdin()
 	go func() {
-		_, err := s.process.Stdin().Write(payload)
+		_, err := stdin.Write(payload)
 		result <- err
 	}()
 	select {
@@ -193,8 +195,9 @@ func (s *stdioCarrier) read(ctx context.Context, expectedID int64, stage Stage) 
 		err  error
 	}
 	resultChannel := make(chan result, 1)
+	reader := s.reader
 	go func() {
-		body, err := readStdioResponse(s.reader, expectedID, s.config.MaxBytes)
+		body, err := readStdioResponse(reader, expectedID, s.config.MaxBytes)
 		resultChannel <- result{body: body, err: err}
 	}()
 	select {
