@@ -5,9 +5,12 @@ package probe
 import (
 	"errors"
 	"io"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -211,4 +214,48 @@ func (p *trackingWindowsPipe) Write(b []byte) (int, error) { return len(b), nil 
 func (p *trackingWindowsPipe) Close() error {
 	p.closed = true
 	return nil
+}
+
+func waitHelperPIDs(t *testing.T, path string, count int) []int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			fields := strings.Fields(string(data))
+			if len(fields) >= count {
+				pids := make([]int, 0, count)
+				for _, field := range fields[:count] {
+					pid, convErr := strconv.Atoi(field)
+					if convErr != nil {
+						t.Fatal(convErr)
+					}
+					pids = append(pids, pid)
+				}
+				return pids
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("helper did not publish %d pids", count)
+	return nil
+}
+
+func waitProcessGone(t *testing.T, pid int) {
+	t.Helper()
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return
+	}
+	if err != nil {
+		t.Fatalf("open process %d: %v", pid, err)
+	}
+	defer windows.CloseHandle(handle) //nolint:errcheck -- test cleanup only.
+	result, err := windows.WaitForSingleObject(handle, 3_000)
+	if err != nil {
+		t.Fatalf("wait for process %d: %v", pid, err)
+	}
+	if result != windows.WAIT_OBJECT_0 {
+		t.Fatalf("process %d is still alive", pid)
+	}
 }
