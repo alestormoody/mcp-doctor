@@ -1,12 +1,39 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/alestormoody/mcp-doctor/internal/clients"
+	"github.com/alestormoody/mcp-doctor/internal/diag"
+	"github.com/alestormoody/mcp-doctor/internal/probe"
 )
+
+func TestExecStaticCommandsCannotReachTestAuthority(t *testing.T) {
+	for _, args := range [][]string{{"version"}, {"clients"}, {"servers"}, {"validate"}} {
+		calls := 0
+		deps := testDependencies{
+			load: func() ([]clients.Server, []diag.Finding) {
+				t.Fatal("static command reached test loader")
+				return nil, nil
+			},
+			input: &errorReader{err: io.ErrUnexpectedEOF}, interactive: func(io.Reader) bool { return false },
+			ci:    func() bool { return false },
+			probe: func(context.Context, clients.Server, probe.Options) probe.Result { calls++; return probe.Result{} },
+		}
+		var out, errOut bytes.Buffer
+		_ = execute(args, &out, &errOut, deps)
+		if calls != 0 {
+			t.Fatalf("%v reached probe %d times", args, calls)
+		}
+	}
+}
 
 func TestExecutable(t *testing.T) {
 	dir := t.TempDir()

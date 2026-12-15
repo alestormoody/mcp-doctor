@@ -16,6 +16,10 @@ var version, commit, date = "dev", "none", "unknown"
 
 // Execute runs the command line with args and returns the process exit code.
 func Execute(args []string, stdout, stderr io.Writer) int {
+	return execute(args, stdout, stderr, productionTestDependencies())
+}
+
+func execute(args []string, stdout, stderr io.Writer, testDeps testDependencies) int {
 	// Logs go to stderr only; stdout is reserved for results.
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
 
@@ -39,7 +43,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 			return err
 		},
 	})
-	root.AddCommand(newClientsCmd(&exit), newServersCmd(&exit), newValidateCmd(&exit))
+	root.AddCommand(newClientsCmd(&exit), newServersCmd(&exit), newValidateCmd(&exit), newTestCmd(&exit, testDeps))
 
 	if err := root.Execute(); err != nil {
 		_, _ = fmt.Fprintf(stderr, "Error: %v\nRun 'mcp-doctor --help' for usage.\n", err)

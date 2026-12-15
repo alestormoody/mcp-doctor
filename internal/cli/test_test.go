@@ -41,7 +41,7 @@ func testDeps(servers []clients.Server, input io.Reader, interactive bool, calls
 		load:        func() ([]clients.Server, []diag.Finding) { return servers, nil },
 		input:       input,
 		interactive: func(io.Reader) bool { return interactive },
-		getenv:      func(string) string { return "" },
+		ci:          func() bool { return false },
 		probe: func(_ context.Context, _ clients.Server, _ probe.Options) probe.Result {
 			*calls++
 			return probe.Result{Era: probe.EraModern, ProtocolVersion: probe.ModernVersion}
@@ -67,6 +67,7 @@ func TestTestSelectorRejectsUnsafeTargetsBeforeAuthority(t *testing.T) {
 		{"empty-client", []string{":alpha"}},
 		{"empty-server", []string{"claude-code:"}},
 		{"unknown", []string{"claude-code:missing"}},
+		{"later-unknown", []string{"claude-code:disabled", "claude-code:missing"}},
 		{"ambiguous", []string{"claude-code:alpha"}},
 		{"duplicate", []string{"claude-code:disabled", "claude-code:disabled"}},
 		{"disabled", []string{"claude-code:disabled"}},
@@ -83,6 +84,17 @@ func TestTestSelectorRejectsUnsafeTargetsBeforeAuthority(t *testing.T) {
 				t.Fatalf("selector failure leaked a secret: out=%q err=%q execute=%q", out, errOut, err)
 			}
 		})
+	}
+}
+
+func TestTestConsentAcceptsAffirmativeInput(t *testing.T) {
+	for _, answer := range []string{"y\n", "YES\n"} {
+		calls := 0
+		deps := testDeps([]clients.Server{testServer("claude-code", "alpha", "stdio")}, strings.NewReader(answer), true, &calls)
+		_, _, _, err := runTestCmd(t, deps, "claude-code:alpha")
+		if err != nil || calls != 1 {
+			t.Errorf("answer=%q err=%v calls=%d", answer, err, calls)
+		}
 	}
 }
 
@@ -104,12 +116,7 @@ func TestTestConsentDenialsHaveZeroAuthority(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			deps := testDeps([]clients.Server{server}, tc.input, tc.interactive, &calls)
-			deps.getenv = func(key string) string {
-				if key == "CI" {
-					return tc.ci
-				}
-				return ""
-			}
+			deps.ci = func() bool { return tc.ci != "" }
 			_, out, errOut, err := runTestCmd(t, deps, "claude-code:alpha")
 			if err == nil || calls != 0 {
 				t.Fatalf("err=%v probe calls=%d, want denial and zero authority", err, calls)
@@ -149,8 +156,8 @@ func TestTestCommandYesAndSafeRendering(t *testing.T) {
 	http := testServer("cursor", "remote", "http")
 	calls := 0
 	deps := testDeps([]clients.Server{stdio, http}, &errorReader{err: errors.New("must not read")}, false, &calls)
-	deps.getenv = func(string) string { return "1" }
-	deps.probe = func(_ context.Context, server clients.Server, options probe.Options) probe.Result {
+	deps.ci = func() bool { return true }
+	deps.probe = func(_ context.Context, _ clients.Server, options probe.Options) probe.Result {
 		calls++
 		if options.OverallTimeout != 7*time.Second {
 			t.Errorf("timeout=%s", options.OverallTimeout)
