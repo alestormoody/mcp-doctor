@@ -18,6 +18,7 @@ Every pull request runs:
 | `go build ./...` | all jobs |
 | `go vet ./...` | all jobs |
 | `go test ./...` | all jobs |
+| `go test ./internal/probe -run TestProcessTree -count=20` | every matrix OS |
 | `go test -race ./...` | Linux, macOS and Windows |
 | golangci-lint v2.15.0 | CI |
 | govulncheck v1.10.0 | CI |
@@ -27,6 +28,12 @@ Every pull request runs:
 The test matrix is the latest stable Go on `ubuntu-latest`, `macos-latest` and
 `windows-latest`, plus Go 1.26.x (the minimum supported version) on `ubuntu-latest`.
 The aggregate check `ci-ok` passes only when every gate passes.
+
+The process-tree stress gate runs natively on every matrix entry. In particular,
+`windows-latest` executes the real suspended-process and Job Object cleanup path; compiling
+Windows code on another OS is not a substitute. Unit tests with injected process operations
+cover setup and cleanup failures deterministically, while `TestProcessTree` exercises actual
+descendant cleanup on the host OS and repeats it 20 times to expose lifecycle races.
 
 All GitHub Actions are pinned by full commit SHA and updated weekly by Dependabot.
 
@@ -43,6 +50,21 @@ preinstalled on the runner. To run `make race` locally on Windows you need a `gc
 - Temporary files go in `t.TempDir()`.
 - Build paths with `path/filepath`, never with hard-coded separators.
 - Test fixtures use LF line endings (enforced by `.gitattributes`).
+
+For quick focused checks, run `go test ./internal/probe` for the protocol engine and
+`go test ./internal/cli -run TestTest` for selector, consent and command rendering behavior.
+Before submitting process ownership changes, run the same stress command as CI:
+
+```sh
+go test ./internal/probe -run TestProcessTree -count=20
+```
+
+Protocol mocks record every requested method and fail if an invocation, resource read or
+prompt retrieval occurs. HTTP mocks verify that configured authentication is sent only to
+the authorized origin and that authentication failures are typed without exposing response
+or challenge content. CLI and transport canary tests put secrets in arguments, environment,
+headers, URLs and errors, then fail if output contains them. Consent tests also assert that
+unsafe selectors and every denial path have zero probe authority.
 
 ## Secret canary rule
 
