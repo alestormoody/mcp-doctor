@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +167,62 @@ func TestStdio_Redaction(t *testing.T) {
 	if transport != nil || err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("constructor leaked secret: %#v, %v", transport, err)
 	}
+}
+
+func TestProcessTreeStdioExitPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		behavior string
+		context  func() (context.Context, context.CancelFunc)
+		wantErr  bool
+	}{
+		{name: "success", behavior: "success", context: backgroundContext},
+		{name: "malformed", behavior: "malformed", context: backgroundContext, wantErr: true},
+		{name: "timeout", behavior: "hang", context: func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 20*time.Millisecond)
+		}, wantErr: true},
+		{name: "cancellation", behavior: "hang", context: func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, func() {}
+		}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "pids")
+			transport, err := newStdioCarrier(stdioConfig{
+				Spec: processSpec{
+					Command: os.Args[0],
+					Args:    []string{"-test.run=^TestProbeHelperProcess$"},
+					Env: append(os.Environ(),
+						helperModeEnv+"=tree-stdio",
+						helperPIDFile+"="+pidFile,
+						"MCP_DOCTOR_TEST_STDIO_BEHAVIOR="+tc.behavior,
+					),
+				},
+				MaxBytes: 1024,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pids := waitHelperPIDs(t, pidFile, 2)
+			ctx, cancel := tc.context()
+			defer cancel()
+			_, _, callErr := transport.Call(ctx, wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
+			if (callErr != nil) != tc.wantErr {
+				t.Fatalf("Call error = %v, want error %t", callErr, tc.wantErr)
+			}
+			if err := transport.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, pid := range pids {
+				waitProcessGone(t, pid)
+			}
+		})
+	}
+}
+
+func backgroundContext() (context.Context, context.CancelFunc) {
+	return context.Background(), func() {}
 }
 
 func rpcResult(id int64, result string) string {

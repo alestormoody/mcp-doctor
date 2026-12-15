@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -32,13 +34,19 @@ func TestProbeHelperProcess(t *testing.T) {
 		os.Exit(0)
 	case "tree-root":
 		appendHelperPID(os.Getpid())
-		cmd := exec.Command(os.Args[0], "-test.run=^TestProbeHelperProcess$")
-		cmd.Env = append(os.Environ(), helperModeEnv+"=tree-child")
-		cmd.Stdin = nil
-		cmd.Stdout = io.Discard
-		cmd.Stderr = io.Discard
-		if err := cmd.Start(); err != nil {
-			os.Exit(92)
+		cmd := startHelperChild()
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		_ = cmd.Wait()
+		os.Exit(0)
+	case "tree-stdio":
+		appendHelperPID(os.Getpid())
+		cmd := startHelperChild()
+		waitForHelperChild()
+		switch os.Getenv("MCP_DOCTOR_TEST_STDIO_BEHAVIOR") {
+		case "success":
+			_, _ = io.WriteString(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n")
+		case "malformed":
+			_, _ = io.WriteString(os.Stdout, "{not-json}\n")
 		}
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		_ = cmd.Wait()
@@ -49,6 +57,30 @@ func TestProbeHelperProcess(t *testing.T) {
 	default:
 		return
 	}
+}
+
+func startHelperChild() *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestProbeHelperProcess$")
+	cmd.Env = append(os.Environ(), helperModeEnv+"=tree-child")
+	cmd.Stdin = nil
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		os.Exit(92)
+	}
+	return cmd
+}
+
+func waitForHelperChild() {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(os.Getenv(helperPIDFile))
+		if err == nil && len(strings.Fields(string(data))) >= 2 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	os.Exit(95)
 }
 
 func appendHelperPID(pid int) {
