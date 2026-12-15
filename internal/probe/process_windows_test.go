@@ -1,0 +1,214 @@
+//go:build windows
+
+package probe
+
+import (
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+
+	"golang.org/x/sys/windows"
+)
+
+func TestWindowsProcessOrdersSuspendedAssignmentBeforeResume(t *testing.T) {
+	ops := newFakeWindowsProcessOps()
+	proc, err := startWindowsProcess(processSpec{Command: `C:\server.exe`}, ops)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ops.eventList(), "create-suspended,create-job,configure-job,assign-job,resume-thread,close-thread"; got != want {
+		t.Fatalf("setup events = %q, want %q", got, want)
+	}
+
+	if err := proc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ops.waitCount, 1; got != want {
+		t.Fatalf("wait count = %d, want %d", got, want)
+	}
+	if got := ops.closeCount[windows.Handle(10)]; got != 1 {
+		t.Fatalf("job close count = %d, want 1", got)
+	}
+	if got := ops.closeCount[windows.Handle(20)]; got != 1 {
+		t.Fatalf("process close count = %d, want 1", got)
+	}
+}
+
+func TestWindowsProcessSetupFailuresCleanUp(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		failEvent     string
+		wantTerminate int
+		wantJobClose  int
+	}{
+		{name: "create job", failEvent: "create-job", wantTerminate: 1},
+		{name: "configure job", failEvent: "configure-job", wantTerminate: 1, wantJobClose: 1},
+		{name: "assign job", failEvent: "assign-job", wantTerminate: 1, wantJobClose: 1},
+		{name: "resume thread", failEvent: "resume-thread", wantJobClose: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ops := newFakeWindowsProcessOps()
+			ops.failEvent = tc.failEvent
+			proc, err := startWindowsProcess(processSpec{Command: `C:\server.exe`}, ops)
+			if err == nil || proc != nil {
+				t.Fatalf("startWindowsProcess = %#v, %v; want nil, error", proc, err)
+			}
+			if ops.terminateCount != tc.wantTerminate {
+				t.Fatalf("terminate count = %d, want %d", ops.terminateCount, tc.wantTerminate)
+			}
+			if got := ops.closeCount[windows.Handle(10)]; got != tc.wantJobClose {
+				t.Fatalf("job close count = %d, want %d", got, tc.wantJobClose)
+			}
+			if ops.waitCount != 1 {
+				t.Fatalf("wait count = %d, want 1", ops.waitCount)
+			}
+			if got := ops.closeCount[windows.Handle(20)]; got != 1 {
+				t.Fatalf("process close count = %d, want 1", got)
+			}
+			if got := ops.closeCount[windows.Handle(30)]; got != 1 {
+				t.Fatalf("thread close count = %d, want 1", got)
+			}
+			for name, pipe := range ops.pipes {
+				if !pipe.closed {
+					t.Errorf("%s pipe was not closed", name)
+				}
+			}
+		})
+	}
+}
+
+func TestWindowsProcessRejectsScriptsWithoutCreatingProcess(t *testing.T) {
+	for _, command := range []string{`C:\server.cmd`, `C:\SERVER.BAT`} {
+		ops := newFakeWindowsProcessOps()
+		proc, err := startWindowsProcess(processSpec{Command: command}, ops)
+		if err == nil || proc != nil {
+			t.Fatalf("startWindowsProcess(%q) = %#v, %v; want nil, error", command, proc, err)
+		}
+		if got := ops.eventList(); got != "" {
+			t.Fatalf("events after rejecting %q = %q", command, got)
+		}
+	}
+}
+
+type fakeWindowsProcessOps struct {
+	mu             sync.Mutex
+	events         []string
+	failEvent      string
+	waitCount      int
+	terminateCount int
+	closeCount     map[windows.Handle]int
+	jobClosed      chan struct{}
+	jobClose       sync.Once
+	pipes          map[string]*trackingWindowsPipe
+}
+
+func newFakeWindowsProcessOps() *fakeWindowsProcessOps {
+	return &fakeWindowsProcessOps{
+		closeCount: make(map[windows.Handle]int),
+		jobClosed:  make(chan struct{}),
+		pipes: map[string]*trackingWindowsPipe{
+			"stdin":  {},
+			"stdout": {},
+			"stderr": {},
+		},
+	}
+}
+
+func (o *fakeWindowsProcessOps) createSuspended(processSpec) (*windowsLaunch, error) {
+	if err := o.record("create-suspended"); err != nil {
+		return nil, err
+	}
+	return &windowsLaunch{
+		stdin:   o.pipes["stdin"],
+		stdout:  o.pipes["stdout"],
+		stderr:  o.pipes["stderr"],
+		process: windows.Handle(20),
+		thread:  windows.Handle(30),
+	}, nil
+}
+
+func (o *fakeWindowsProcessOps) createJob() (windows.Handle, error) {
+	if err := o.record("create-job"); err != nil {
+		return 0, err
+	}
+	return windows.Handle(10), nil
+}
+
+func (o *fakeWindowsProcessOps) configureKillOnClose(windows.Handle) error {
+	return o.record("configure-job")
+}
+
+func (o *fakeWindowsProcessOps) assignProcess(windows.Handle, windows.Handle) error {
+	return o.record("assign-job")
+}
+
+func (o *fakeWindowsProcessOps) resumeThread(windows.Handle) error {
+	return o.record("resume-thread")
+}
+
+func (o *fakeWindowsProcessOps) terminateProcess(windows.Handle) error {
+	o.mu.Lock()
+	o.terminateCount++
+	o.mu.Unlock()
+	return nil
+}
+
+func (o *fakeWindowsProcessOps) waitProcess(windows.Handle) error {
+	o.mu.Lock()
+	o.waitCount++
+	o.mu.Unlock()
+	select {
+	case <-o.jobClosed:
+	default:
+		if o.failEvent == "resume-thread" {
+			<-o.jobClosed
+		}
+	}
+	return nil
+}
+
+func (o *fakeWindowsProcessOps) closeHandle(handle windows.Handle) error {
+	o.mu.Lock()
+	o.closeCount[handle]++
+	o.mu.Unlock()
+	if handle == windows.Handle(10) {
+		o.jobClose.Do(func() { close(o.jobClosed) })
+	}
+	if handle == windows.Handle(30) {
+		return o.record("close-thread")
+	}
+	return nil
+}
+
+func (o *fakeWindowsProcessOps) record(event string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.events = append(o.events, event)
+	if event == o.failEvent {
+		return errors.New("forced " + event + " failure")
+	}
+	return nil
+}
+
+func (o *fakeWindowsProcessOps) eventList() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return strings.Join(o.events, ",")
+}
+
+type trackingWindowsPipe struct {
+	closed bool
+}
+
+func (p *trackingWindowsPipe) Read([]byte) (int, error)    { return 0, io.EOF }
+func (p *trackingWindowsPipe) Write(b []byte) (int, error) { return len(b), nil }
+func (p *trackingWindowsPipe) Close() error {
+	p.closed = true
+	return nil
+}
