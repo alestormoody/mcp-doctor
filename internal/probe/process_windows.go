@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -150,6 +151,12 @@ func (p *windowsProcess) closeTree() error {
 type realWindowsProcessOps struct{}
 
 func (realWindowsProcessOps) createSuspended(spec processSpec) (*windowsLaunch, error) {
+	command, err := resolveWindowsCommand(spec.Command)
+	if err != nil {
+		return nil, fmt.Errorf("resolve executable: %w", err)
+	}
+	spec.Command = command
+
 	stdin, childStdin, err := createWindowsPipe(false, "mcp-doctor-stdin")
 	if err != nil {
 		return nil, fmt.Errorf("create stdin pipe: %w", err)
@@ -233,6 +240,17 @@ func (realWindowsProcessOps) createSuspended(spec processSpec) (*windowsLaunch, 
 		process: processInfo.Process,
 		thread:  processInfo.Thread,
 	}, nil
+}
+
+// resolveWindowsCommand matches os/exec command lookup before CreateProcess is
+// given a different working directory. Without this, relative test binaries
+// and PATH-resolved commands are looked up from the child's directory.
+func resolveWindowsCommand(command string) (string, error) {
+	path, err := exec.LookPath(command)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(path)
 }
 
 func createWindowsPipe(parentReads bool, name string) (*os.File, windows.Handle, error) {

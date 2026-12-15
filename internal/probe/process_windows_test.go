@@ -109,6 +109,16 @@ func TestProcessTree_Windows(t *testing.T) {
 	}
 }
 
+func TestResolveWindowsCommandBeforeChangingDirectory(t *testing.T) {
+	resolved, err := resolveWindowsCommand(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(resolved) {
+		t.Fatalf("resolved command is not absolute: %q", resolved)
+	}
+}
+
 func windowsTreeRequest() wireRequest {
 	return wireRequest{ID: 1, Method: MethodDiscover, Params: json.RawMessage(`{}`)}
 }
