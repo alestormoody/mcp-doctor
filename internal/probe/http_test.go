@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,6 +33,11 @@ func TestHTTP_ModernJSONAndRequestScopedSSE(t *testing.T) {
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests.Add(1)
+				if r.Method == http.MethodDelete {
+					t.Error("modern request created a legacy session")
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
 				if r.Method != http.MethodPost {
 					t.Errorf("method = %s, want POST", r.Method)
 				}
@@ -51,6 +57,7 @@ func TestHTTP_ModernJSONAndRequestScopedSSE(t *testing.T) {
 				if strings.Contains(string(payload), "tools/call") || strings.Contains(string(payload), "resources/read") || strings.Contains(string(payload), "prompts/get") {
 					t.Errorf("unsafe method in payload: %s", payload)
 				}
+				w.Header().Set("Mcp-Session-Id", "CANARY-MODERN-SESSION")
 				w.Header().Set("Content-Type", tt.contentType)
 				_, _ = io.WriteString(w, tt.body)
 			}))
@@ -66,6 +73,9 @@ func TestHTTP_ModernJSONAndRequestScopedSSE(t *testing.T) {
 			}
 			if meta.HTTPStatus != http.StatusOK || meta.Session || meta.Authenticate {
 				t.Fatalf("meta = %+v", meta)
+			}
+			if closeErr := transport.Close(); closeErr != nil {
+				t.Fatalf("Close: %v", closeErr)
 			}
 			var envelope map[string]any
 			if json.Unmarshal(body, &envelope) != nil || envelope["id"] != float64(7) {
@@ -218,11 +228,30 @@ func TestHTTP_RedirectsStayOnExactOrigin(t *testing.T) {
 		}
 	})
 
+	t.Run("same origin fourth redirect rejected", func(t *testing.T) {
+		var requests atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			http.Redirect(w, r, "/again", http.StatusTemporaryRedirect)
+		}))
+		defer server.Close()
+		transport, err := newHTTPCarrier(diag.NewSecret(server.URL), nil, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion)); callErr == nil {
+			t.Fatal("fourth redirect succeeded")
+		}
+		if requests.Load() != 4 {
+			t.Fatalf("requests = %d, want initial plus three redirects", requests.Load())
+		}
+	})
+
 	t.Run("cross origin rejects before secret forwarding", func(t *testing.T) {
 		const secret = "CANARY-REDIRECT-SECRET"
 		var received atomic.Bool
 		second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "" {
+			if r.Header.Get("Authorization") != "" || r.Header.Get("X-Custom-Secret") != "" {
 				received.Store(true)
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -234,7 +263,10 @@ func TestHTTP_RedirectsStayOnExactOrigin(t *testing.T) {
 		}))
 		defer first.Close()
 
-		transport, err := newHTTPCarrier(diag.NewSecret(first.URL), map[string]diag.Secret{"Authorization": diag.NewSecret(secret)}, 4096)
+		transport, err := newHTTPCarrier(diag.NewSecret(first.URL), map[string]diag.Secret{
+			"Authorization":   diag.NewSecret(secret),
+			"X-Custom-Secret": diag.NewSecret("CANARY-CUSTOM-SECRET"),
+		}, 4096)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,6 +338,52 @@ func TestHTTP_BoundsTimeoutAndNoRetry(t *testing.T) {
 	}
 }
 
+func TestHTTP_NoRetryTransportFailures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("dns", func(t *testing.T) {
+		transport, err := newHTTPCarrier(diag.NewSecret("http://unresolved.invalid"), nil, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var calls atomic.Int32
+		transport.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return nil, &net.DNSError{Err: "no such host", Name: "CANARY-HOST"}
+		})
+		_, _, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
+		probeErr, ok := callErr.(*ProbeError)
+		if !ok || probeErr.Kind != ErrorTransport || calls.Load() != 1 {
+			t.Fatalf("error = %#v, calls = %d", callErr, calls.Load())
+		}
+		if strings.Contains(callErr.Error(), "CANARY-HOST") {
+			t.Fatalf("DNS error leaked endpoint: %v", callErr)
+		}
+	})
+
+	t.Run("tls verification", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
+		}))
+		defer server.Close()
+		transport, err := newHTTPCarrier(diag.NewSecret(server.URL), nil, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
+		probeErr, ok := callErr.(*ProbeError)
+		if !ok || probeErr.Kind != ErrorTransport {
+			t.Fatalf("error = %#v", callErr)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("handler calls = %d after failed TLS verification", calls.Load())
+		}
+	})
+}
+
 func TestHTTP_ClearNonAuthLegacyEvidenceOnly(t *testing.T) {
 	t.Parallel()
 
@@ -342,4 +420,10 @@ func TestHTTP_ClearNonAuthLegacyEvidenceOnly(t *testing.T) {
 			}
 		})
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return function(request)
 }
