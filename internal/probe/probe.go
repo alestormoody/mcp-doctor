@@ -106,7 +106,7 @@ func probeCarrier(parent context.Context, transport carrier, options Options, st
 	defer func() {
 		if err := transport.Close(); err != nil {
 			cleanupErr := asProbeError(err, ErrorCleanup, StageCleanup)
-			if result.Error == nil {
+			if result.Error == nil && !hasListError(result.Lists) {
 				result.Error = cleanupErr
 			} else {
 				result.CleanupError = cleanupErr
@@ -170,6 +170,15 @@ func probeCarrier(parent context.Context, transport carrier, options Options, st
 	result.Capabilities = capabilities
 	result.Lists = probeLists(ctx, transport, EraLegacy, capabilities, &nextID, options)
 	return result
+}
+
+func hasListError(lists []ListOutcome) bool {
+	for _, list := range lists {
+		if list.Error != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func probeLists(ctx context.Context, transport carrier, era Era, capabilities Capabilities, nextID *int64, options Options) []ListOutcome {

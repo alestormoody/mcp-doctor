@@ -119,6 +119,10 @@ func (s *stdioCarrier) RestartLegacy() error {
 	process, err := s.config.Starter(s.config.Spec)
 	if err != nil {
 		s.closed = true
+		var cleanupErr *processCleanupError
+		if errors.As(err, &cleanupErr) {
+			return &Error{Kind: ErrorCleanup, Stage: StageCleanup, cause: cleanupErr}
+		}
 		return &Error{Kind: ErrorStart, Stage: StageStart, cause: err}
 	}
 	s.attach(process)

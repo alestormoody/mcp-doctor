@@ -213,6 +213,26 @@ func TestStdio_StartupCleanupFailureIsClassified(t *testing.T) {
 	}
 }
 
+func TestStdio_RestartCleanupFailureIsClassified(t *testing.T) {
+	first := newFakeOwnedProcess("")
+	starts := 0
+	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, Starter: func(processSpec) (ownedProcess, error) {
+		starts++
+		if starts == 1 {
+			return first, nil
+		}
+		return nil, &processCleanupError{err: errors.New("rollback timeout")}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = transport.RestartLegacy()
+	var probeErr *Error
+	if !errors.As(err, &probeErr) || probeErr.Kind != ErrorCleanup || probeErr.Stage != StageCleanup {
+		t.Fatalf("restart error = %#v", err)
+	}
+}
+
 func TestProcessTreeStdioExitPaths(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

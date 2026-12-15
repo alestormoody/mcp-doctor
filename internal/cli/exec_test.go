@@ -38,18 +38,19 @@ func TestExecStaticCommandsCannotReachTestAuthority(t *testing.T) {
 func TestExecuteContextCancellationReachesProbe(t *testing.T) {
 	server := clients.Server{Name: "alpha", Source: clients.Source{Client: "client"}, Transport: "stdio", Command: "safe-command"}
 	probeCanceled := false
+	ctx, cancel := context.WithCancel(context.Background())
 	deps := testDependencies{
 		load:  func() ([]clients.Server, []diag.Finding) { return []clients.Server{server}, nil },
 		input: strings.NewReader(""), interactive: func(io.Reader) bool { return false },
 		ci: func() bool { return false },
 		probe: func(ctx context.Context, _ clients.Server, _ probe.Options) probe.Result {
+			cancel()
 			<-ctx.Done()
 			probeCanceled = true
 			return probe.Result{Error: &probe.Error{Kind: probe.ErrorTimeout, Stage: probe.StageDiscover}}
 		},
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
 	var out, errOut bytes.Buffer
 	_ = executeContext(ctx, []string{"test", "--yes", "client:alpha"}, &out, &errOut, deps)
 	if !probeCanceled {

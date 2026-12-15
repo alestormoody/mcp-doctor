@@ -21,7 +21,7 @@ type testDependencies struct {
 	input       io.Reader
 	interactive func(io.Reader) bool
 	ci          func() bool
-	confirm     func(io.Reader, io.Writer) (bool, error)
+	confirm     func(context.Context, io.Reader, io.Writer) (bool, error)
 	probe       func(context.Context, clients.Server, probe.Options) probe.Result
 }
 
@@ -51,7 +51,7 @@ func terminalInput(input io.Reader) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-func confirmTestTarget(input io.Reader, output io.Writer) (bool, error) {
+func confirmTestTarget(ctx context.Context, input io.Reader, output io.Writer) (bool, error) {
 	if _, err := fmt.Fprint(output, "Start/contact this selected server? [y/N]: "); err != nil {
 		return false, err
 	}
@@ -59,9 +59,24 @@ func confirmTestTarget(input io.Reader, output io.Writer) (bool, error) {
 	if !ok {
 		reader = bufio.NewReader(input)
 	}
-	answer, err := reader.ReadString('\n')
-	if err != nil {
-		return false, fmt.Errorf("authorization input unavailable")
+	type answerResult struct {
+		answer string
+		err    error
+	}
+	result := make(chan answerResult, 1)
+	go func() {
+		answer, err := reader.ReadString('\n')
+		result <- answerResult{answer: answer, err: err}
+	}()
+	var answer string
+	select {
+	case <-ctx.Done():
+		return false, fmt.Errorf("authorization canceled")
+	case read := <-result:
+		if read.err != nil {
+			return false, fmt.Errorf("authorization input unavailable")
+		}
+		answer = read.answer
 	}
 	switch strings.ToLower(strings.TrimSpace(answer)) {
 	case "y", "yes":
@@ -106,11 +121,14 @@ func newTestCmd(exit *int, deps testDependencies) *cobra.Command {
 			input := bufio.NewReader(deps.input)
 			findings := append([]diag.Finding(nil), loadFindings...)
 			for _, server := range selected {
+				if cmd.Context().Err() != nil {
+					return fmt.Errorf("protocol test canceled")
+				}
 				if err := renderTestTarget(cmd.OutOrStdout(), server); err != nil {
 					return err
 				}
 				if !yes {
-					authorized, promptErr := deps.confirm(input, cmd.OutOrStdout())
+					authorized, promptErr := deps.confirm(cmd.Context(), input, cmd.OutOrStdout())
 					if promptErr != nil {
 						return promptErr
 					}
@@ -241,6 +259,13 @@ func renderTestResult(out io.Writer, server clients.Server, result probe.Result)
 			more = "; more pages advertised"
 		}
 		if _, err := fmt.Fprintf(out, "%s: %d items on first page%s\n", list.Method, list.Count, more); err != nil {
+			return findings, err
+		}
+	}
+	if result.CleanupError != nil {
+		finding := probeFinding(server, result.CleanupError)
+		findings = append(findings, finding)
+		if err := writeFindings(out, []diag.Finding{finding}); err != nil {
 			return findings, err
 		}
 	}

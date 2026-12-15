@@ -384,6 +384,22 @@ func TestProbe_DefaultsErrorMappingAndCleanupPrecedence(t *testing.T) {
 	if result.Error == nil || result.Error.Kind != ErrorMalformed || result.CleanupError == nil || result.CleanupError.Kind != ErrorCleanup {
 		t.Fatalf("primary and cleanup failures were not both preserved: %+v", result)
 	}
+
+	listCalls := 0
+	listAndCleanupFailure := &scriptedCarrier{
+		call: func(request wireRequest) ([]byte, wireMeta, error) {
+			listCalls++
+			if listCalls == 1 {
+				return probeRPCResult(request.ID, `{"protocolVersion":"`+ModernVersion+`","capabilities":{"tools":{}},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`), wireMeta{}, nil
+			}
+			return []byte(`{`), wireMeta{}, nil
+		},
+		closeErr: errors.New("cleanup"),
+	}
+	result = probeCarrier(context.Background(), listAndCleanupFailure, testProbeOptions(), false)
+	if result.Error != nil || len(result.Lists) != 1 || result.Lists[0].Error == nil || result.CleanupError == nil {
+		t.Fatalf("list and cleanup failures were not both preserved: %+v", result)
+	}
 }
 
 func TestProbe_SSEEventFilteringAndBounds(t *testing.T) {

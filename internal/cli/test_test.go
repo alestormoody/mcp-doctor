@@ -132,7 +132,7 @@ func TestTestConsentIsPerServerAndImmediatelyPrecedesProbe(t *testing.T) {
 	servers := []clients.Server{testServer("claude-code", "one", "stdio"), testServer("cursor", "two", "http")}
 	var events []string
 	deps := testDeps(servers, strings.NewReader("y\nyes\n"), true, new(int))
-	deps.confirm = func(_ io.Reader, out io.Writer) (bool, error) {
+	deps.confirm = func(_ context.Context, _ io.Reader, out io.Writer) (bool, error) {
 		events = append(events, "prompt")
 		_, _ = io.WriteString(out, "Authorize? [y/N]: ")
 		return true, nil
@@ -148,6 +148,18 @@ func TestTestConsentIsPerServerAndImmediatelyPrecedesProbe(t *testing.T) {
 	want := "prompt,probe:one,prompt,probe:two"
 	if got := strings.Join(events, ","); got != want {
 		t.Fatalf("events=%q, want %q", got, want)
+	}
+}
+
+func TestConfirmTestTargetCancellation(t *testing.T) {
+	reader, writer := io.Pipe()
+	defer func() { _ = reader.Close(); _ = writer.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out bytes.Buffer
+	authorized, err := confirmTestTarget(ctx, reader, &out)
+	if err == nil || authorized {
+		t.Fatalf("authorized/error = %t / %v", authorized, err)
 	}
 }
 
@@ -201,6 +213,27 @@ func TestTestCommandReportsPrimaryAndCleanupFailures(t *testing.T) {
 	}
 	if !strings.Contains(out, "MCP_PROT_003") || !strings.Contains(out, "MCP_PROC_001") {
 		t.Fatalf("primary and cleanup findings not both rendered:\n%s", out)
+	}
+}
+
+func TestTestCommandReportsListAndCleanupFailures(t *testing.T) {
+	server := testServer("claude-code", "local", "stdio")
+	calls := 0
+	deps := testDeps([]clients.Server{server}, strings.NewReader(""), false, &calls)
+	deps.probe = func(context.Context, clients.Server, probe.Options) probe.Result {
+		calls++
+		return probe.Result{
+			Era: probe.EraModern, ProtocolVersion: probe.ModernVersion,
+			Lists:        []probe.ListOutcome{{Method: probe.MethodToolsList, Error: &probe.Error{Kind: probe.ErrorTimeout, Stage: probe.StageToolsList}}},
+			CleanupError: &probe.Error{Kind: probe.ErrorCleanup, Stage: probe.StageCleanup},
+		}
+	}
+	code, out, _, err := runTestCmd(t, deps, "--yes", "claude-code:local")
+	if err != nil || code == 0 || calls != 1 {
+		t.Fatalf("code=%d calls=%d err=%v", code, calls, err)
+	}
+	if !strings.Contains(out, "MCP_PROT_003") || !strings.Contains(out, "MCP_PROC_001") {
+		t.Fatalf("list and cleanup findings not both rendered:\n%s", out)
 	}
 }
 
