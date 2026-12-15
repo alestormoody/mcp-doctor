@@ -196,8 +196,14 @@ func (s *stdioCarrier) read(ctx context.Context, expectedID int64, stage Stage) 
 	}
 	resultChannel := make(chan result, 1)
 	reader := s.reader
+	// Ping exists only in the legacy protocol: a modern server must not send it,
+	// and a modern client must not answer. During discovery the era is unknown.
+	var pong io.Writer
+	if s.restarted || stage == StageDiscover {
+		pong = s.process.Stdin()
+	}
 	go func() {
-		body, err := readStdioResponse(reader, expectedID, s.config.MaxBytes)
+		body, err := readStdioResponse(reader, pong, expectedID, s.config.MaxBytes)
 		resultChannel <- result{body: body, err: err}
 	}()
 	select {
@@ -216,7 +222,9 @@ func (s *stdioCarrier) read(ctx context.Context, expectedID int64, stage Stage) 
 	}
 }
 
-func readStdioResponse(reader *bufio.Reader, expectedID, maxBytes int64) ([]byte, error) {
+// readStdioResponse returns the response to expectedID, answering server pings
+// on pong meanwhile. A nil pong rejects them like any other server request.
+func readStdioResponse(reader *bufio.Reader, pong io.Writer, expectedID, maxBytes int64) ([]byte, error) {
 	var consumed int64
 	for {
 		line, err := readBoundedLine(reader, maxBytes)
@@ -242,7 +250,13 @@ func readStdioResponse(reader *bufio.Reader, expectedID, maxBytes int64) ([]byte
 		if len(envelope.ID) == 0 && envelope.Method != "" {
 			continue
 		}
-		if len(envelope.ID) == 0 {
+		if envelope.Method == "ping" && pong != nil {
+			if _, err := pong.Write([]byte(`{"jsonrpc":"2.0","id":` + string(envelope.ID) + `,"result":{}}` + "\n")); err != nil {
+				return nil, io.ErrClosedPipe
+			}
+			continue
+		}
+		if len(envelope.ID) == 0 || envelope.Method != "" {
 			return nil, errStdioID
 		}
 		var id int64

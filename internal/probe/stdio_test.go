@@ -56,6 +56,51 @@ func TestStdio_SkipsServerNotificationsWithinBound(t *testing.T) {
 	}
 }
 
+func TestStdio_AnswersLegacyPing(t *testing.T) {
+	const (
+		stringPing = `{"jsonrpc":"2.0","id":"ping-1","method":"ping"}` + "\n"
+		sameIDPing = `{"jsonrpc":"2.0","id":7,"method":"ping"}` + "\n"
+	)
+	call := func(t *testing.T, method string, restart bool) (string, error) {
+		t.Helper()
+		var proc *fakeOwnedProcess
+		transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: func(processSpec) (ownedProcess, error) {
+			proc = newFakeOwnedProcess(stringPing + sameIDPing + rpcResult(7, `{"ok":true}`) + "\n")
+			return proc, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = transport.Close() }()
+		if restart {
+			if err := transport.RestartLegacy(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body, _, callErr := transport.Call(context.Background(), wireRequest{ID: 7, Method: method, Params: jsonObject(`{}`)})
+		if callErr == nil && string(body) != rpcResult(7, `{"ok":true}`) {
+			t.Fatalf("body = %s", body)
+		}
+		return proc.stdin.String(), callErr
+	}
+
+	pongs := `{"jsonrpc":"2.0","id":"ping-1","result":{}}` + "\n" + rpcResult(7, `{}`) + "\n"
+	for _, tc := range []struct {
+		method  string
+		restart bool
+	}{{MethodDiscover, false}, {MethodInitialize, true}, {MethodToolsList, true}} {
+		if written, err := call(t, tc.method, tc.restart); err != nil || !strings.HasSuffix(written, "\n"+pongs) {
+			t.Errorf("%s: written/error = %q / %v", tc.method, written, err)
+		}
+	}
+
+	written, err := call(t, MethodToolsList, false)
+	var probeErr *Error
+	if !errors.As(err, &probeErr) || probeErr.Kind != ErrorMalformed || strings.Contains(written, `"result"`) {
+		t.Errorf("modern ping: written/error = %q / %v", written, err)
+	}
+}
+
 func TestStdio_Errors(t *testing.T) {
 	tests := []struct {
 		name string
