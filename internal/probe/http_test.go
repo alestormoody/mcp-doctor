@@ -25,8 +25,8 @@ func TestHTTP_ModernJSONAndRequestScopedSSE(t *testing.T) {
 		contentType string
 		body        string
 	}{
-		{name: "json", contentType: "application/json; charset=utf-8", body: `{"jsonrpc":"2.0","id":7,"result":{"protocolVersion":"2026-07-28","capabilities":{}}}`},
-		{name: "sse", contentType: "text/event-stream", body: ": keepalive\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\ndata: \"id\":7,\"result\":{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{}}}\n\n"},
+		{name: "json", contentType: "application/json; charset=utf-8", body: `{"jsonrpc":"2.0","id":7,"result":{"supportedVersions":["2026-07-28"],"capabilities":{}}}`},
+		{name: "sse", contentType: "text/event-stream", body: ": keepalive\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\ndata: \"id\":7,\"result\":{\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{}}}\n\n"},
 	}
 
 	for _, tt := range tests {

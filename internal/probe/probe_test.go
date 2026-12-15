@@ -23,7 +23,7 @@ func TestProbe_ModernListsAndForbiddenMethods(t *testing.T) {
 	transport := &scriptedCarrier{call: func(request wireRequest) ([]byte, wireMeta, error) {
 		switch request.Method {
 		case MethodDiscover:
-			return probeRPCResult(request.ID, `{"protocolVersion":"`+ModernVersion+`","capabilities":{"tools":{},"resources":{},"prompts":{}},"resultType":"complete","ttlMs":1000,"cacheScope":"private"}`), wireMeta{}, nil
+			return probeRPCResult(request.ID, `{"supportedVersions":["`+ModernVersion+`"],"capabilities":{"tools":{},"resources":{},"prompts":{}},"resultType":"complete","ttlMs":1000,"cacheScope":"private"}`), wireMeta{}, nil
 		case MethodToolsList:
 			assertFirstPage(t, request)
 			return probeRPCResult(request.ID, `{"tools":[{},{}],"nextCursor":"CANARY","resultType":"complete","ttlMs":1000,"cacheScope":"private"}`), wireMeta{}, nil
@@ -81,7 +81,7 @@ func TestProbe_LegacyFallbackAndRestart(t *testing.T) {
 func TestProbe_ModernAndLegacyStdioCarrier(t *testing.T) {
 	t.Run("modern", func(t *testing.T) {
 		process := newFakeOwnedProcess(strings.Join([]string{
-			string(probeRPCResult(1, `{"protocolVersion":"`+ModernVersion+`","capabilities":{"tools":{}},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`)),
+			string(probeRPCResult(1, `{"supportedVersions":["`+ModernVersion+`"],"capabilities":{"tools":{}},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`)),
 			string(probeRPCResult(2, `{"tools":[],"resultType":"complete","ttlMs":1,"cacheScope":"private"}`)),
 		}, "\n") + "\n")
 		transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 4096, Starter: fakeStarter(process)})
@@ -172,7 +172,7 @@ func TestProbe_ErrorsBoundsAndCleanup(t *testing.T) {
 	}{
 		{name: "malformed", body: []byte(`{`), kind: ErrorMalformed},
 		{name: "wrong id", body: probeRPCResult(99, `{}`), kind: ErrorMalformed},
-		{name: "wrong shape", body: probeRPCResult(1, `{"protocolVersion":"`+ModernVersion+`","capabilities":{}}`), kind: ErrorHandshake},
+		{name: "wrong shape", body: probeRPCResult(1, `{"supportedVersions":["`+ModernVersion+`"],"capabilities":{}}`), kind: ErrorHandshake},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,7 +213,7 @@ func TestProbe_HTTPModernJSONAndSSE(t *testing.T) {
 				mu.Lock()
 				methods = append(methods, message.Method)
 				mu.Unlock()
-				result := `{"protocolVersion":"` + ModernVersion + `","capabilities":{"tools":{}},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`
+				result := `{"supportedVersions":["` + ModernVersion + `"],"capabilities":{"tools":{}},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`
 				if message.Method == MethodToolsList {
 					result = `{"tools":[{}],"resultType":"complete","ttlMs":1,"cacheScope":"private"}`
 				}
@@ -367,7 +367,7 @@ func TestProbe_DefaultsErrorMappingAndCleanupPrecedence(t *testing.T) {
 
 	cleanupFailure := &scriptedCarrier{
 		call: func(request wireRequest) ([]byte, wireMeta, error) {
-			return probeRPCResult(request.ID, `{"protocolVersion":"`+ModernVersion+`","capabilities":{},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`), wireMeta{}, nil
+			return probeRPCResult(request.ID, `{"supportedVersions":["`+ModernVersion+`"],"capabilities":{},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`), wireMeta{}, nil
 		},
 		closeErr: errors.New("CANARY-cleanup"),
 	}
@@ -390,7 +390,7 @@ func TestProbe_DefaultsErrorMappingAndCleanupPrecedence(t *testing.T) {
 		call: func(request wireRequest) ([]byte, wireMeta, error) {
 			listCalls++
 			if listCalls == 1 {
-				return probeRPCResult(request.ID, `{"protocolVersion":"`+ModernVersion+`","capabilities":{"tools":{}},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`), wireMeta{}, nil
+				return probeRPCResult(request.ID, `{"supportedVersions":["`+ModernVersion+`"],"capabilities":{"tools":{}},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`), wireMeta{}, nil
 			}
 			return []byte(`{`), wireMeta{}, nil
 		},

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"slices"
 )
 
 const (
@@ -121,20 +122,21 @@ func decodeHandshake(era Era, expectedID int64, body []byte, maxBytes int64) (st
 		return "", Capabilities{}, envelopeErr
 	}
 	var handshake struct {
-		ProtocolVersion string          `json:"protocolVersion"`
-		Capabilities    json.RawMessage `json:"capabilities"`
-		ResultType      string          `json:"resultType"`
-		TTLMillis       *int64          `json:"ttlMs"`
-		CacheScope      string          `json:"cacheScope"`
+		ProtocolVersion   string          `json:"protocolVersion"`
+		SupportedVersions []string        `json:"supportedVersions"`
+		Capabilities      json.RawMessage `json:"capabilities"`
+		ResultType        string          `json:"resultType"`
+		TTLMillis         *int64          `json:"ttlMs"`
+		CacheScope        string          `json:"cacheScope"`
 	}
 	if err := json.Unmarshal(result, &handshake); err != nil {
 		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
-	wantVersion := LegacyVersion
+	version, compatible := LegacyVersion, handshake.ProtocolVersion == LegacyVersion
 	if era == EraModern {
-		wantVersion = ModernVersion
+		version, compatible = ModernVersion, slices.Contains(handshake.SupportedVersions, ModernVersion)
 	}
-	if handshake.ProtocolVersion != wantVersion {
+	if !compatible {
 		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
 	capabilities, ok := decodeCapabilities(handshake.Capabilities)
@@ -144,7 +146,7 @@ func decodeHandshake(era Era, expectedID int64, body []byte, maxBytes int64) (st
 	if era == EraModern && (handshake.ResultType != "complete" || handshake.TTLMillis == nil || *handshake.TTLMillis <= 0 || handshake.CacheScope == "") {
 		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
-	return handshake.ProtocolVersion, capabilities, nil
+	return version, capabilities, nil
 }
 
 func decodeCapabilities(raw json.RawMessage) (Capabilities, bool) {

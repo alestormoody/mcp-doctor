@@ -106,7 +106,7 @@ func TestProtocol_ModernRequests(t *testing.T) {
 		t.Errorf("modern clientCapabilities meta = %#v", params.Meta[metaClientCapabilities])
 	}
 
-	body := `{"jsonrpc":"2.0","id":9,"result":{"protocolVersion":"2026-07-28","capabilities":{"tools":{},"resources":{}},"resultType":"complete","ttlMs":1000,"cacheScope":"private"}}`
+	body := `{"jsonrpc":"2.0","id":9,"result":{"supportedVersions":["2027-01-01","2026-07-28"],"capabilities":{"tools":{},"resources":{}},"resultType":"complete","ttlMs":1000,"cacheScope":"private"}}`
 	version, caps, err := decodeHandshake(EraModern, 9, []byte(body), 4096)
 	if err != nil || version != ModernVersion || !caps.Tools || !caps.Resources || caps.Prompts {
 		t.Fatalf("decodeHandshake = %q, %+v, %v", version, caps, err)
@@ -166,9 +166,10 @@ func TestProtocol_HandshakeVersions(t *testing.T) {
 		body string
 	}{
 		{"legacy rejects modern", EraLegacy, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2026-07-28","capabilities":{}}}`},
-		{"modern rejects legacy", EraModern, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{},"resultType":"complete","ttlMs":1,"cacheScope":"private"}}`},
-		{"modern requires result type", EraModern, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2026-07-28","capabilities":{},"ttlMs":1,"cacheScope":"private"}}`},
-		{"modern requires cache fields", EraModern, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2026-07-28","capabilities":{},"resultType":"complete"}}`},
+		{"modern requires supported versions", EraModern, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2026-07-28","capabilities":{},"resultType":"complete","ttlMs":1,"cacheScope":"private"}}`},
+		{"modern rejects legacy", EraModern, `{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2025-11-25"],"capabilities":{},"resultType":"complete","ttlMs":1,"cacheScope":"private"}}`},
+		{"modern requires result type", EraModern, `{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{},"ttlMs":1,"cacheScope":"private"}}`},
+		{"modern requires cache fields", EraModern, `{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{},"resultType":"complete"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := decodeHandshake(tc.era, 1, []byte(tc.body), 4096)

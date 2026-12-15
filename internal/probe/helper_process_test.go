@@ -87,7 +87,7 @@ func serveProbeHelper() {
 				_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": *request.ID, "error": map[string]any{"code": -32601}})
 				continue
 			}
-			result = map[string]any{"protocolVersion": ModernVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "resultType": "complete", "ttlMs": 1, "cacheScope": "private"}
+			result = map[string]any{"supportedVersions": []string{ModernVersion}, "capabilities": map[string]any{"tools": map[string]any{}}, "resultType": "complete", "ttlMs": 1, "cacheScope": "private"}
 		case MethodInitialize:
 			result = map[string]any{"protocolVersion": LegacyVersion, "capabilities": map[string]any{"resources": map[string]any{}}}
 		case MethodToolsList:
