@@ -18,7 +18,7 @@ const (
 )
 
 // TestProbeHelperProcess is invoked in a subprocess by the process transport tests.
-func TestProbeHelperProcess(t *testing.T) {
+func TestProbeHelperProcess(_ *testing.T) {
 	switch os.Getenv(helperModeEnv) {
 	case "inspect":
 		cwd, err := os.Getwd()
@@ -60,7 +60,8 @@ func TestProbeHelperProcess(t *testing.T) {
 }
 
 func startHelperChild() *exec.Cmd {
-	cmd := exec.Command(os.Args[0], "-test.run=^TestProbeHelperProcess$")
+	//nolint:noctx // The child must inherit the helper's process group so the transport owns its cleanup.
+	cmd := exec.Command(os.Args[0], "-test.run=^TestProbeHelperProcess$") // #nosec G204,G702 -- re-executes the fixed current test binary with a fixed selector.
 	cmd.Env = append(os.Environ(), helperModeEnv+"=tree-child")
 	cmd.Stdin = nil
 	cmd.Stdout = io.Discard
@@ -74,6 +75,7 @@ func startHelperChild() *exec.Cmd {
 func waitForHelperChild() {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
+		// #nosec G703 -- the parent test supplies a private temporary sentinel path.
 		data, err := os.ReadFile(os.Getenv(helperPIDFile))
 		if err == nil && len(strings.Fields(string(data))) >= 2 {
 			return
@@ -85,6 +87,7 @@ func waitForHelperChild() {
 
 func appendHelperPID(pid int) {
 	path := os.Getenv(helperPIDFile)
+	// #nosec G703 -- the parent test supplies a private temporary sentinel path.
 	file, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		os.Exit(93)

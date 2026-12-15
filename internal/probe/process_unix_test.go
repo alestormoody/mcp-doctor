@@ -94,6 +94,7 @@ func waitHelperPIDs(t *testing.T, path string, count int) []int {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
+		// #nosec G304 -- path is the private temporary sentinel created by this test.
 		data, err := os.ReadFile(path)
 		if err == nil {
 			lines := strings.Fields(string(data))

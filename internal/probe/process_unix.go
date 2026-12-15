@@ -30,6 +30,7 @@ type unixProcess struct {
 }
 
 func startProcess(spec processSpec) (ownedProcess, error) {
+	//nolint:noctx // Process-group ownership handles cancellation, tree cleanup, and the single Wait call.
 	cmd := exec.Command(spec.Command, spec.Args...) // #nosec G204 -- explicit consent is enforced by the CLI caller.
 	cmd.Env = spec.Env
 	cmd.Dir = spec.Dir

@@ -160,11 +160,11 @@ func TestStdio_LegacyRestart(t *testing.T) {
 }
 
 func TestStdio_Redaction(t *testing.T) {
-	secret := "CANARY-STDIO-SECRET"
-	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: secret}, MaxBytes: 16, Starter: func(processSpec) (ownedProcess, error) {
-		return nil, errors.New(secret)
+	canary := "CANARY-STDIO-REDACT"
+	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: canary}, MaxBytes: 16, Starter: func(processSpec) (ownedProcess, error) {
+		return nil, errors.New(canary)
 	}})
-	if transport != nil || err == nil || strings.Contains(err.Error(), secret) {
+	if transport != nil || err == nil || strings.Contains(err.Error(), canary) {
 		t.Fatalf("constructor leaked secret: %#v, %v", transport, err)
 	}
 }
