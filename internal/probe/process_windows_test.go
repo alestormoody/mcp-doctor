@@ -3,9 +3,12 @@
 package probe
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +17,128 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func TestProcessTree_Windows(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		behavior string
+		run      func(*testing.T, *stdioCarrier)
+	}{
+		{
+			name:     "normal close",
+			behavior: "hang",
+			run: func(t *testing.T, transport *stdioCarrier) {
+				t.Helper()
+				if err := transport.Close(); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:     "timeout",
+			behavior: "hang",
+			run: func(t *testing.T, transport *stdioCarrier) {
+				t.Helper()
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+				defer cancel()
+				_, _, err := transport.Call(ctx, windowsTreeRequest())
+				if err == nil {
+					t.Fatal("Call succeeded; want timeout")
+				}
+			},
+		},
+		{
+			name:     "cancellation",
+			behavior: "hang",
+			run: func(t *testing.T, transport *stdioCarrier) {
+				t.Helper()
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				_, _, err := transport.Call(ctx, windowsTreeRequest())
+				if err == nil {
+					t.Fatal("Call succeeded; want cancellation")
+				}
+			},
+		},
+		{
+			name:     "protocol failure",
+			behavior: "malformed",
+			run: func(t *testing.T, transport *stdioCarrier) {
+				t.Helper()
+				_, _, err := transport.Call(context.Background(), windowsTreeRequest())
+				if err == nil {
+					t.Fatal("Call succeeded; want malformed response error")
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "pids")
+			transport, err := newStdioCarrier(stdioConfig{
+				Spec: processSpec{
+					Command: os.Args[0],
+					Args:    []string{"-test.run=^TestProbeHelperProcess$"},
+					Env: append(os.Environ(),
+						helperModeEnv+"=tree-stdio",
+						helperPIDFile+"="+pidFile,
+						"MCP_DOCTOR_TEST_STDIO_BEHAVIOR="+tc.behavior,
+					),
+				},
+				MaxBytes: 1024,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = transport.Close() })
+
+			pids := waitHelperPIDs(t, pidFile, 2)
+			handles := openWindowsProcessHandles(t, pids)
+			for _, handle := range handles {
+				handle := handle
+				t.Cleanup(func() { _ = windows.CloseHandle(handle) })
+			}
+
+			tc.run(t, transport)
+			if err := transport.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for i, handle := range handles {
+				waitWindowsProcessHandle(t, pids[i], handle)
+			}
+		})
+	}
+}
+
+func windowsTreeRequest() wireRequest {
+	return wireRequest{ID: 1, Method: MethodDiscover, Params: json.RawMessage(`{}`)}
+}
+
+func openWindowsProcessHandles(t *testing.T, pids []int) []windows.Handle {
+	t.Helper()
+	handles := make([]windows.Handle, 0, len(pids))
+	for _, pid := range pids {
+		handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+		if err != nil {
+			for _, opened := range handles {
+				_ = windows.CloseHandle(opened)
+			}
+			t.Fatalf("open process %d: %v", pid, err)
+		}
+		handles = append(handles, handle)
+	}
+	return handles
+}
+
+func waitWindowsProcessHandle(t *testing.T, pid int, handle windows.Handle) {
+	t.Helper()
+	result, err := windows.WaitForSingleObject(handle, 3_000)
+	if err != nil {
+		t.Fatalf("wait for process %d: %v", pid, err)
+	}
+	if result != windows.WAIT_OBJECT_0 {
+		t.Fatalf("process %d survived Job Object close", pid)
+	}
+}
 
 func TestWindowsProcessOrdersSuspendedAssignmentBeforeResume(t *testing.T) {
 	ops := newFakeWindowsProcessOps()
