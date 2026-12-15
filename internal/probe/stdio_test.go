@@ -52,7 +52,8 @@ func TestStdio_Errors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: fakeStarter(newFakeOwnedProcess(tc.out))})
+			proc := newFakeOwnedProcess(tc.out)
+			transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: fakeStarter(proc)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,6 +62,9 @@ func TestStdio_Errors(t *testing.T) {
 			var probeErr *ProbeError
 			if !errors.As(callErr, &probeErr) || probeErr.Kind != tc.kind || probeErr.Stage != StageDiscover {
 				t.Fatalf("Call error = %#v", callErr)
+			}
+			if proc.closeCount != 1 {
+				t.Fatalf("process close count = %d", proc.closeCount)
 			}
 		})
 	}
@@ -90,19 +94,35 @@ func TestStdio_Bounds(t *testing.T) {
 }
 
 func TestStdio_Timeout(t *testing.T) {
-	reader, writer := io.Pipe()
-	proc := &fakeOwnedProcess{stdin: &closeBuffer{}, stdout: reader, stderr: io.NopCloser(strings.NewReader(""))}
-	proc.onClose = func() { _ = writer.Close() }
-	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: fakeStarter(proc)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	_, _, callErr := transport.Call(ctx, wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
-	var probeErr *ProbeError
-	if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorTimeout || proc.closeCount != 1 {
-		t.Fatalf("Call error/close = %#v, %d", callErr, proc.closeCount)
+	for _, tc := range []struct {
+		name    string
+		context func() (context.Context, context.CancelFunc)
+	}{
+		{name: "deadline", context: func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 20*time.Millisecond)
+		}},
+		{name: "cancellation", context: func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, func() {}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			proc := &fakeOwnedProcess{stdin: &closeBuffer{}, stdout: reader, stderr: io.NopCloser(strings.NewReader(""))}
+			proc.onClose = func() { _ = writer.Close() }
+			transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: fakeStarter(proc)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := tc.context()
+			defer cancel()
+			_, _, callErr := transport.Call(ctx, wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
+			var probeErr *ProbeError
+			if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorTimeout || proc.closeCount != 1 {
+				t.Fatalf("Call error/close = %#v, %d", callErr, proc.closeCount)
+			}
+		})
 	}
 }
 
