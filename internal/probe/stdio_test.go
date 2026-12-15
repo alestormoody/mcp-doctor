@@ -1,0 +1,203 @@
+package probe
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestStdio_Framing(t *testing.T) {
+	proc := newFakeOwnedProcess("server ready\n" + rpcResult(7, `{"ok":true}`) + "\n")
+	transport, err := newStdioCarrier(stdioConfig{
+		Spec:     processSpec{Command: "fake"},
+		MaxBytes: 1024,
+		Starter:  fakeStarter(proc),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = transport.Close() }()
+
+	body, _, err := transport.Call(context.Background(), wireRequest{ID: 7, Method: MethodDiscover, Params: jsonObject(`{"x":1}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != rpcResult(7, `{"ok":true}`) {
+		t.Fatalf("response = %s", body)
+	}
+	if got := proc.stdin.String(); got != `{"jsonrpc":"2.0","id":7,"method":"server/discover","params":{"x":1}}`+"\n" {
+		t.Fatalf("request = %q", got)
+	}
+	if err := transport.Notify(context.Background(), MethodInitialized, jsonObject(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(proc.stdin.String(), `{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`+"\n") {
+		t.Fatalf("notification missing: %q", proc.stdin.String())
+	}
+}
+
+func TestStdio_Errors(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		kind ErrorKind
+	}{
+		{name: "eof", kind: ErrorTransport},
+		{name: "malformed", out: "{not-json}\n", kind: ErrorMalformed},
+		{name: "wrong id", out: rpcResult(9, `{}`) + "\n", kind: ErrorMalformed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: fakeStarter(newFakeOwnedProcess(tc.out))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = transport.Close() }()
+			_, _, callErr := transport.Call(context.Background(), wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
+			var probeErr *ProbeError
+			if !errors.As(callErr, &probeErr) || probeErr.Kind != tc.kind || probeErr.Stage != StageDiscover {
+				t.Fatalf("Call error = %#v", callErr)
+			}
+		})
+	}
+}
+
+func TestStdio_Bounds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		out  string
+	}{
+		{name: "response", out: `{"jsonrpc":"2.0","id":1,"result":{"value":"` + strings.Repeat("x", 200) + `"}}` + "\n"},
+		{name: "noise", out: strings.Repeat("noise\n", 40)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 64, Starter: fakeStarter(newFakeOwnedProcess(tc.out))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = transport.Close() }()
+			_, _, callErr := transport.Call(context.Background(), wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
+			var probeErr *ProbeError
+			if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorMalformed {
+				t.Fatalf("Call error = %#v", callErr)
+			}
+		})
+	}
+}
+
+func TestStdio_Timeout(t *testing.T) {
+	reader, writer := io.Pipe()
+	proc := &fakeOwnedProcess{stdin: &closeBuffer{}, stdout: reader, stderr: io.NopCloser(strings.NewReader(""))}
+	proc.onClose = func() { _ = writer.Close() }
+	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: fakeStarter(proc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, _, callErr := transport.Call(ctx, wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
+	var probeErr *ProbeError
+	if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorTimeout || proc.closeCount != 1 {
+		t.Fatalf("Call error/close = %#v, %d", callErr, proc.closeCount)
+	}
+}
+
+func TestStdio_LegacyRestart(t *testing.T) {
+	first := newFakeOwnedProcess("")
+	second := newFakeOwnedProcess(rpcResult(2, `{}`) + "\n")
+	starts := 0
+	starter := func(processSpec) (ownedProcess, error) {
+		starts++
+		switch starts {
+		case 1:
+			return first, nil
+		case 2:
+			return second, nil
+		default:
+			return nil, errors.New("unexpected third start")
+		}
+	}
+	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 1024, Starter: starter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = transport.Close() }()
+	if err := transport.RestartLegacy(); err != nil {
+		t.Fatal(err)
+	}
+	if first.closeCount != 1 || starts != 2 {
+		t.Fatalf("first close/starts = %d, %d", first.closeCount, starts)
+	}
+	if err := transport.RestartLegacy(); err == nil || starts != 2 {
+		t.Fatalf("second restart = %v, starts=%d", err, starts)
+	}
+}
+
+func TestStdio_Redaction(t *testing.T) {
+	secret := "CANARY-STDIO-SECRET"
+	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: secret}, MaxBytes: 16, Starter: func(processSpec) (ownedProcess, error) {
+		return nil, errors.New(secret)
+	}})
+	if transport != nil || err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("constructor leaked secret: %#v, %v", transport, err)
+	}
+}
+
+func rpcResult(id int64, result string) string {
+	return `{"jsonrpc":"2.0","id":` + stringInt(id) + `,"result":` + result + `}`
+}
+
+func jsonObject(value string) []byte { return []byte(value) }
+
+type fakeOwnedProcess struct {
+	stdin      *closeBuffer
+	stdout     io.ReadCloser
+	stderr     io.ReadCloser
+	onClose    func()
+	closeCount int
+}
+
+func newFakeOwnedProcess(stdout string) *fakeOwnedProcess {
+	return &fakeOwnedProcess{
+		stdin:  &closeBuffer{},
+		stdout: io.NopCloser(strings.NewReader(stdout)),
+		stderr: io.NopCloser(strings.NewReader("")),
+	}
+}
+
+func (p *fakeOwnedProcess) Stdin() io.WriteCloser { return p.stdin }
+func (p *fakeOwnedProcess) Stdout() io.ReadCloser { return p.stdout }
+func (p *fakeOwnedProcess) Stderr() io.ReadCloser { return p.stderr }
+func (p *fakeOwnedProcess) Close() error {
+	p.closeCount++
+	_ = p.stdin.Close()
+	_ = p.stdout.Close()
+	_ = p.stderr.Close()
+	if p.onClose != nil {
+		p.onClose()
+	}
+	return nil
+}
+
+type closeBuffer struct {
+	bytes.Buffer
+	closed bool
+}
+
+func (b *closeBuffer) Close() error { b.closed = true; return nil }
+
+func fakeStarter(proc ownedProcess) processStarter {
+	return func(processSpec) (ownedProcess, error) { return proc, nil }
+}
+
+func stringInt(value int64) string {
+	const digits = "0123456789"
+	if value >= 0 && value < 10 {
+		return string(digits[value])
+	}
+	panic("test helper only accepts one digit")
+}
