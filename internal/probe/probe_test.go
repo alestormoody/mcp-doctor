@@ -76,6 +76,52 @@ func TestProbe_LegacyFallbackAndRestart(t *testing.T) {
 	}
 }
 
+func TestProbe_ModernAndLegacyStdioCarrier(t *testing.T) {
+	t.Run("modern", func(t *testing.T) {
+		process := newFakeOwnedProcess(strings.Join([]string{
+			string(probeRPCResult(1, `{"protocolVersion":"`+ModernVersion+`","capabilities":{"tools":{}},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`)),
+			string(probeRPCResult(2, `{"tools":[],"resultType":"complete","ttlMs":1,"cacheScope":"private"}`)),
+		}, "\n") + "\n")
+		transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 4096, Starter: fakeStarter(process)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := probeCarrier(context.Background(), transport, testProbeOptions(), true)
+		if result.Error != nil || result.Era != EraModern || len(result.Lists) != 1 || process.closeCount != 1 {
+			t.Fatalf("result/close = %+v / %d", result, process.closeCount)
+		}
+		if written := process.stdin.String(); !strings.Contains(written, `"method":"server/discover"`) || !strings.Contains(written, `"method":"tools/list"`) {
+			t.Fatalf("stdio requests = %q", written)
+		}
+	})
+
+	t.Run("legacy restart", func(t *testing.T) {
+		first := newFakeOwnedProcess(string(probeRPCError(1, -32601)) + "\n")
+		second := newFakeOwnedProcess(strings.Join([]string{
+			string(probeRPCResult(2, `{"protocolVersion":"`+LegacyVersion+`","capabilities":{"prompts":{}}}`)),
+			string(probeRPCResult(3, `{"prompts":[]}`)),
+		}, "\n") + "\n")
+		starts := 0
+		transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, MaxBytes: 4096, Starter: func(processSpec) (ownedProcess, error) {
+			starts++
+			if starts == 1 {
+				return first, nil
+			}
+			return second, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := probeCarrier(context.Background(), transport, testProbeOptions(), true)
+		if result.Error != nil || result.Era != EraLegacy || starts != 2 || first.closeCount != 1 || second.closeCount != 1 {
+			t.Fatalf("result/starts/closes = %+v / %d / %d,%d", result, starts, first.closeCount, second.closeCount)
+		}
+		if written := second.stdin.String(); !strings.Contains(written, `"method":"initialize"`) || !strings.Contains(written, `"method":"notifications/initialized"`) || !strings.Contains(written, `"method":"prompts/list"`) {
+			t.Fatalf("legacy stdio requests = %q", written)
+		}
+	})
+}
+
 func TestProbe_FallbackSafetyTable(t *testing.T) {
 	methodNotFound := int64(-32601)
 	unsupported := int64(-32022)
@@ -136,9 +182,9 @@ func TestProbe_ErrorsBoundsAndCleanup(t *testing.T) {
 		})
 	}
 
-	transport := &scriptedCarrier{call: func(request wireRequest) ([]byte, wireMeta, error) {
-		<-requestContextDone(t)
-		return nil, wireMeta{}, &Error{Kind: ErrorTimeout, Stage: stageForMethod(request.Method)}
+	transport := &scriptedCarrier{callContext: func(ctx context.Context, request wireRequest) ([]byte, wireMeta, error) {
+		<-ctx.Done()
+		return nil, wireMeta{}, &Error{Kind: ErrorTimeout, Stage: stageForMethod(request.Method), cause: ctx.Err()}
 	}}
 	options := testProbeOptions()
 	options.HandshakeTimeout = 5 * time.Millisecond
@@ -192,6 +238,48 @@ func TestProbe_HTTPModernJSONAndSSE(t *testing.T) {
 	}
 }
 
+func TestProbe_HTTPLegacyJSONFallback(t *testing.T) {
+	var mu sync.Mutex
+	var methods []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost {
+			t.Errorf("forbidden HTTP method: %s", request.Method)
+			return
+		}
+		var message jsonRPCRequest
+		if err := json.NewDecoder(request.Body).Decode(&message); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		methods = append(methods, message.Method)
+		mu.Unlock()
+		writer.Header().Set("Content-Type", "application/json")
+		switch message.Method {
+		case MethodDiscover:
+			_, _ = writer.Write(probeRPCError(*message.ID, -32601))
+		case MethodInitialize:
+			_, _ = writer.Write(probeRPCResult(*message.ID, `{"protocolVersion":"`+LegacyVersion+`","capabilities":{"resources":{}}}`))
+		case MethodInitialized:
+			writer.WriteHeader(http.StatusAccepted)
+		case MethodResourcesList:
+			_, _ = writer.Write(probeRPCResult(*message.ID, `{"resources":[]}`))
+		default:
+			t.Errorf("forbidden RPC method: %s", message.Method)
+		}
+	}))
+	defer server.Close()
+
+	result := Probe(context.Background(), clients.Server{Transport: "http", URL: diag.NewSecret(server.URL)}, testProbeOptions())
+	if result.Error != nil || result.Era != EraLegacy || len(result.Lists) != 1 {
+		t.Fatalf("result = %+v", result)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{MethodDiscover, MethodInitialize, MethodInitialized, MethodResourcesList}; !reflect.DeepEqual(methods, want) {
+		t.Fatalf("methods = %v, want %v", methods, want)
+	}
+}
+
 func TestProbe_CleanupAndUnsupportedTransport(t *testing.T) {
 	for _, transport := range []string{"", "sse", "ws", "sdk"} {
 		result := Probe(context.Background(), clients.Server{Transport: transport}, testProbeOptions())
@@ -206,12 +294,6 @@ func assertFirstPage(t *testing.T, request wireRequest) {
 	if strings.Contains(string(request.Params), "cursor") {
 		t.Fatalf("second page requested: %s", request.Params)
 	}
-}
-
-func requestContextDone(t *testing.T) <-chan struct{} {
-	t.Helper()
-	// Replaced by the call context in scriptedCarrier.Call.
-	return make(chan struct{})
 }
 
 func testProbeOptions() Options {
@@ -229,6 +311,7 @@ func probeRPCError(id, code int64) []byte {
 type scriptedCarrier struct {
 	mu            sync.Mutex
 	call          func(wireRequest) ([]byte, wireMeta, error)
+	callContext   func(context.Context, wireRequest) ([]byte, wireMeta, error)
 	requests      []wireRequest
 	notifications []string
 	closeCount    int
@@ -246,7 +329,14 @@ func (s *scriptedCarrier) Call(ctx context.Context, request wireRequest) ([]byte
 	}
 	done := make(chan response, 1)
 	go func() {
-		body, meta, err := s.call(request)
+		var body []byte
+		var meta wireMeta
+		var err error
+		if s.callContext != nil {
+			body, meta, err = s.callContext(ctx, request)
+		} else {
+			body, meta, err = s.call(request)
+		}
 		done <- response{body: body, meta: meta, err: err}
 	}()
 	select {
