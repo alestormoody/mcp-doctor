@@ -43,7 +43,11 @@ func TestUnixProcessDirectArgumentsEnvironmentAndCwd(t *testing.T) {
 	if err := json.Unmarshal(line, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Env != "CANARY-exact-env" || got.Cwd != dir {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Env != "CANARY-exact-env" || got.Cwd != realDir {
 		t.Fatalf("helper env/cwd = %q, %q", got.Env, got.Cwd)
 	}
 	joined := strings.Join(got.Args, "\x00")

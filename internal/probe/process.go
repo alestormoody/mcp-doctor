@@ -1,0 +1,21 @@
+package probe
+
+import "io"
+
+type processSpec struct {
+	Command string
+	Args    []string
+	Env     []string
+	Dir     string
+}
+
+// ownedProcess is a directly launched process whose Close owns the complete
+// descendant tree. Implementations must make Close bounded and idempotent.
+type ownedProcess interface {
+	Stdin() io.WriteCloser
+	Stdout() io.ReadCloser
+	Stderr() io.ReadCloser
+	Close() error
+}
+
+type processStarter func(processSpec) (ownedProcess, error)
