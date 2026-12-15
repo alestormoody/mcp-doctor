@@ -9,8 +9,9 @@ type processSpec struct {
 	Dir     string
 }
 
-// ownedProcess is a directly launched process whose Close owns the complete
-// descendant tree. Implementations must make Close bounded and idempotent.
+// ownedProcess is a directly launched process whose Close also stops its
+// descendants. On Unix, those that left the process group are not reached.
+// Implementations must make Close bounded and idempotent.
 type ownedProcess interface {
 	Stdin() io.WriteCloser
 	Stdout() io.ReadCloser

@@ -51,8 +51,11 @@ subscribes, mutates server state or performs any other operation. The overall ti
 seconds by default; handshake/discovery stages are bounded to 10 seconds and each list stage
 to 5 seconds.
 
-Stdio cleanup owns the process tree. Unix starts a new process group, closes stdin, sends
-`TERM`, then sends `KILL` to the saved group. Windows rejects `.cmd` and `.bat`, creates the
+Stdio cleanup covers the started process and its descendants, with one limit on Unix. There
+it starts a new process group, closes stdin, sends `TERM`, then sends `KILL` to the saved
+group. A descendant that leaves that group, for example with `setsid()` or `setpgid()`,
+does not receive those signals: it can keep running after the test, and `mcp-doctor` neither
+detects nor reports it. Windows rejects `.cmd` and `.bat`, creates the
 process suspended, assigns it to a kill-on-close Job Object, and only then resumes its initial
 thread. Cleanup failures are reported rather than silently ignored.
 

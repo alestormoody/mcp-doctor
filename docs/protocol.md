@@ -32,9 +32,20 @@ The consent display and results are deliberately bounded:
 
 ## Protocol sequence and bounds
 
-The probe first attempts the modern `2026-07-28` `server/discover` exchange. When the
-protocol permits fallback, it uses legacy `initialize` followed by
-`notifications/initialized`. It reports which era and protocol version succeeded.
+The probe first attempts the modern `2026-07-28` `server/discover` exchange and requires
+that version in the returned `supportedVersions`. When the protocol permits fallback, it
+uses legacy `initialize` followed by `notifications/initialized`. It reports which era and
+protocol version succeeded.
+
+A JSON-RPC error that only modern servers return (`-32020`, `-32021` or `-32022`) never
+causes a fallback. Otherwise the probe falls back when:
+
+- discovery returns any other JSON-RPC error;
+- an HTTP server answers 400, 404 or 405 without a JSON-RPC error;
+- a stdio server exits, or stays silent for the whole discovery stage. An overall
+  `--timeout` that is not longer than that stage leaves no time for this fallback.
+
+A legacy stdio server may send `ping` while a request is pending; the probe answers it.
 
 For advertised capabilities, it may make one request each for `tools/list`,
 `resources/list` and `prompts/list`. It counts only the first returned page and reports when
@@ -52,7 +63,8 @@ handshake, JSON-RPC, authentication and cleanup errors through registered diagno
 Stdio execution uses the configured executable directly, never through a shell. Arguments,
 environment and working directory are applied only after consent. On Unix the child starts
 in a new process group; cleanup closes stdin, sends `TERM`, then sends `KILL` to the saved
-group so surviving descendants are covered. On Windows, `.cmd` and `.bat` targets are
+group so descendants still in that group are covered. A descendant that moved to another
+session or process group is not stopped or reported. On Windows, `.cmd` and `.bat` targets are
 rejected. A native process is created with `CREATE_SUSPENDED`, assigned to a kill-on-close
 Job Object, and resumed only after assignment; closing the Job owns descendant cleanup.
 
