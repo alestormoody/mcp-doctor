@@ -58,7 +58,7 @@ func startProcess(spec processSpec) (ownedProcess, error) {
 func startWindowsProcess(spec processSpec, ops windowsProcessOps) (ownedProcess, error) {
 	ext := strings.ToLower(filepath.Ext(spec.Command))
 	if ext == ".cmd" || ext == ".bat" {
-		return nil, fmt.Errorf("Windows script executables are not supported: %s", ext)
+		return nil, fmt.Errorf("windows script executables are not supported: %s", ext)
 	}
 
 	launch, err := ops.createSuspended(spec)
@@ -286,7 +286,7 @@ func (realWindowsProcessOps) configureKillOnClose(job windows.Handle) error {
 	_, err := windows.SetInformationJobObject(
 		job,
 		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)),
+		uintptr(unsafe.Pointer(&info)), //nolint:gosec // SetInformationJobObject requires a pointer to this fixed Windows structure.
 		uint32(unsafe.Sizeof(info)),
 	)
 	return err

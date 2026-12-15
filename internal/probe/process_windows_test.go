@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -94,7 +95,6 @@ func TestProcessTree_Windows(t *testing.T) {
 			pids := waitHelperPIDs(t, pidFile, 2)
 			handles := openWindowsProcessHandles(t, pids)
 			for _, handle := range handles {
-				handle := handle
 				t.Cleanup(func() { _ = windows.CloseHandle(handle) })
 			}
 
@@ -117,7 +117,11 @@ func openWindowsProcessHandles(t *testing.T, pids []int) []windows.Handle {
 	t.Helper()
 	handles := make([]windows.Handle, 0, len(pids))
 	for _, pid := range pids {
-		handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+		windowsPID, err := checkedWindowsPID(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, windowsPID)
 		if err != nil {
 			for _, opened := range handles {
 				_ = windows.CloseHandle(opened)
@@ -345,7 +349,7 @@ func waitHelperPIDs(t *testing.T, path string, count int) []int {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // path is a test-owned TempDir sentinel.
 		if err == nil {
 			fields := strings.Fields(string(data))
 			if len(fields) >= count {
@@ -368,14 +372,18 @@ func waitHelperPIDs(t *testing.T, path string, count int) []int {
 
 func waitProcessGone(t *testing.T, pid int) {
 	t.Helper()
-	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	windowsPID, err := checkedWindowsPID(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, windowsPID)
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return
 	}
 	if err != nil {
 		t.Fatalf("open process %d: %v", pid, err)
 	}
-	defer windows.CloseHandle(handle) //nolint:errcheck -- test cleanup only.
+	defer func() { _ = windows.CloseHandle(handle) }()
 	result, err := windows.WaitForSingleObject(handle, 3_000)
 	if err != nil {
 		t.Fatalf("wait for process %d: %v", pid, err)
@@ -383,4 +391,11 @@ func waitProcessGone(t *testing.T, pid int) {
 	if result != windows.WAIT_OBJECT_0 {
 		t.Fatalf("process %d is still alive", pid)
 	}
+}
+
+func checkedWindowsPID(pid int) (uint32, error) {
+	if pid <= 0 || uint64(pid) > uint64(^uint32(0)) {
+		return 0, fmt.Errorf("invalid Windows process id %d", pid)
+	}
+	return uint32(pid), nil
 }
