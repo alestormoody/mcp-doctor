@@ -180,6 +180,25 @@ func TestProtocol_HandshakeVersions(t *testing.T) {
 	}
 }
 
+func TestProtocol_ModernTTL(t *testing.T) {
+	for _, tc := range []struct {
+		ttl  string
+		want bool
+	}{{"0", true}, {"1", true}, {"-1", false}, {"null", false}} {
+		t.Run(tc.ttl, func(t *testing.T) {
+			cache := `"resultType":"complete","ttlMs":` + tc.ttl + `,"cacheScope":"private"}}`
+			_, _, err := decodeHandshake(EraModern, 1, []byte(`{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{},`+cache), 4096)
+			if (err == nil) != tc.want {
+				t.Errorf("decodeHandshake error = %v, want accepted %t", err, tc.want)
+			}
+			_, err = decodeList(EraModern, 1, MethodToolsList, []byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[],`+cache), 4096)
+			if (err == nil) != tc.want {
+				t.Errorf("decodeList error = %v, want accepted %t", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestProtocol_List(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, body string

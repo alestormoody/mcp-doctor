@@ -143,7 +143,7 @@ func decodeHandshake(era Era, expectedID int64, body []byte, maxBytes int64) (st
 	if !ok {
 		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
-	if era == EraModern && (handshake.ResultType != "complete" || handshake.TTLMillis == nil || *handshake.TTLMillis <= 0 || handshake.CacheScope == "") {
+	if era == EraModern && (handshake.ResultType != "complete" || handshake.TTLMillis == nil || *handshake.TTLMillis < 0 || handshake.CacheScope == "") {
 		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
 	return version, capabilities, nil
@@ -215,11 +215,11 @@ func decodeList(era Era, expectedID int64, method string, body []byte, maxBytes 
 
 func validModernResult(fields map[string]json.RawMessage) bool {
 	var resultType, cacheScope string
-	var ttl int64
+	var ttl *int64
 	if json.Unmarshal(fields["resultType"], &resultType) != nil || resultType != "complete" {
 		return false
 	}
-	if json.Unmarshal(fields["ttlMs"], &ttl) != nil || ttl <= 0 {
+	if json.Unmarshal(fields["ttlMs"], &ttl) != nil || ttl == nil || *ttl < 0 {
 		return false
 	}
 	return json.Unmarshal(fields["cacheScope"], &cacheScope) == nil && cacheScope != ""
