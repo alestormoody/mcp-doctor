@@ -50,13 +50,13 @@ type secretRoundTripper struct {
 
 // newHTTPCarrier creates a client scoped to one authorized endpoint probe.
 // Configured header values stay wrapped until an exact-origin request is sent.
-func newHTTPCarrier(endpoint diag.Secret, headers map[string]diag.Secret, maxMessageBytes int64) (*httpCarrier, *ProbeError) {
+func newHTTPCarrier(endpoint diag.Secret, headers map[string]diag.Secret, maxMessageBytes int64) (*httpCarrier, *Error) {
 	parsed, err := url.Parse(endpoint.Reveal())
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, &ProbeError{Kind: ErrorTransport, Stage: StageStart, cause: err}
+		return nil, &Error{Kind: ErrorTransport, Stage: StageStart, cause: err}
 	}
 	if maxMessageBytes <= 0 {
-		return nil, &ProbeError{Kind: ErrorMalformed, Stage: StageStart}
+		return nil, &Error{Kind: ErrorMalformed, Stage: StageStart}
 	}
 	origin := originOf(parsed)
 	base := cloneDefaultTransport()
@@ -134,7 +134,7 @@ func (h *httpCarrier) Call(ctx context.Context, request wireRequest) ([]byte, wi
 	id := request.ID
 	payload, err := json.Marshal(jsonRPCRequest{JSONRPC: "2.0", ID: &id, Method: request.Method, Params: request.Params})
 	if err != nil {
-		return nil, wireMeta{}, &ProbeError{Kind: ErrorMalformed, Stage: stageForHTTPMethod(request.Method), cause: err}
+		return nil, wireMeta{}, &Error{Kind: ErrorMalformed, Stage: stageForHTTPMethod(request.Method), cause: err}
 	}
 	response, meta, probeErr := h.send(ctx, http.MethodPost, request.Method, payload)
 	if probeErr != nil {
@@ -151,7 +151,7 @@ func (h *httpCarrier) Call(ctx context.Context, request wireRequest) ([]byte, wi
 func (h *httpCarrier) Notify(ctx context.Context, method string, params json.RawMessage) error {
 	payload, err := json.Marshal(jsonRPCRequest{JSONRPC: "2.0", Method: method, Params: params})
 	if err != nil {
-		return &ProbeError{Kind: ErrorMalformed, Stage: stageForHTTPMethod(method), cause: err}
+		return &Error{Kind: ErrorMalformed, Stage: stageForHTTPMethod(method), cause: err}
 	}
 	response, _, probeErr := h.send(ctx, http.MethodPost, method, payload)
 	if probeErr != nil {
@@ -162,7 +162,7 @@ func (h *httpCarrier) Notify(ctx context.Context, method string, params json.Raw
 	// so a peer cannot turn notification acknowledgement into an unbounded read.
 	_, err = readBounded(response.Body, h.maxBytes)
 	if err != nil {
-		return &ProbeError{Kind: ErrorMalformed, Stage: stageForHTTPMethod(method), cause: err}
+		return &Error{Kind: ErrorMalformed, Stage: stageForHTTPMethod(method), cause: err}
 	}
 	return nil
 }
@@ -188,11 +188,11 @@ func (h *httpCarrier) Close() error {
 	return nil
 }
 
-func (h *httpCarrier) send(ctx context.Context, httpMethod, rpcMethod string, payload []byte) (*http.Response, wireMeta, *ProbeError) {
+func (h *httpCarrier) send(ctx context.Context, httpMethod, rpcMethod string, payload []byte) (*http.Response, wireMeta, *Error) {
 	stage := stageForHTTPMethod(rpcMethod)
 	request, err := http.NewRequestWithContext(ctx, httpMethod, h.endpoint.String(), bytes.NewReader(payload))
 	if err != nil {
-		return nil, wireMeta{}, &ProbeError{Kind: ErrorTransport, Stage: stage, cause: err}
+		return nil, wireMeta{}, &Error{Kind: ErrorTransport, Stage: stage, cause: err}
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
@@ -210,13 +210,13 @@ func (h *httpCarrier) send(ctx context.Context, httpMethod, rpcMethod string, pa
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			kind = ErrorTimeout
 		}
-		return nil, wireMeta{}, &ProbeError{Kind: kind, Stage: stage, cause: err}
+		return nil, wireMeta{}, &Error{Kind: kind, Stage: stage, cause: err}
 	}
 	meta := wireMeta{HTTPStatus: response.StatusCode}
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 		meta.Authenticate = response.Header.Get("WWW-Authenticate") != ""
 		_ = response.Body.Close()
-		return nil, meta, &ProbeError{Kind: ErrorAuth, Stage: stage, Authenticate: meta.Authenticate}
+		return nil, meta, &Error{Kind: ErrorAuth, Stage: stage, Authenticate: meta.Authenticate}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		_ = response.Body.Close()
@@ -224,7 +224,7 @@ func (h *httpCarrier) send(ctx context.Context, httpMethod, rpcMethod string, pa
 		if response.StatusCode >= 400 && response.StatusCode < 500 {
 			kind = ErrorHandshake
 		}
-		return nil, meta, &ProbeError{Kind: kind, Stage: stage}
+		return nil, meta, &Error{Kind: kind, Stage: stage}
 	}
 	if session := response.Header.Get("Mcp-Session-Id"); rpcMethod == MethodInitialize && session != "" {
 		h.setSession(session)
@@ -233,30 +233,30 @@ func (h *httpCarrier) send(ctx context.Context, httpMethod, rpcMethod string, pa
 	return response, meta, nil
 }
 
-func (h *httpCarrier) readResponse(response *http.Response, expectedID int64, stage Stage) ([]byte, *ProbeError) {
+func (h *httpCarrier) readResponse(response *http.Response, expectedID int64, stage Stage) ([]byte, *Error) {
 	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil {
-		return nil, &ProbeError{Kind: ErrorMalformed, Stage: stage, cause: err}
+		return nil, &Error{Kind: ErrorMalformed, Stage: stage, cause: err}
 	}
 	switch strings.ToLower(mediaType) {
 	case "application/json":
 		body, err := readBounded(response.Body, h.maxBytes)
 		if err != nil {
-			return nil, &ProbeError{Kind: ErrorMalformed, Stage: stage, cause: err}
+			return nil, &Error{Kind: ErrorMalformed, Stage: stage, cause: err}
 		}
 		return body, nil
 	case "text/event-stream":
 		body, err := readBounded(response.Body, h.maxBytes)
 		if err != nil {
-			return nil, &ProbeError{Kind: ErrorMalformed, Stage: stage, cause: err}
+			return nil, &Error{Kind: ErrorMalformed, Stage: stage, cause: err}
 		}
 		message, err := matchingSSEMessage(body, expectedID, h.maxBytes)
 		if err != nil {
-			return nil, &ProbeError{Kind: ErrorMalformed, Stage: stage, cause: err}
+			return nil, &Error{Kind: ErrorMalformed, Stage: stage, cause: err}
 		}
 		return message, nil
 	default:
-		return nil, &ProbeError{Kind: ErrorMalformed, Stage: stage}
+		return nil, &Error{Kind: ErrorMalformed, Stage: stage}
 	}
 }
 

@@ -184,7 +184,7 @@ func TestHTTP_AuthenticationIsTypedAndRedacted(t *testing.T) {
 		t.Fatalf("newHTTPCarrier: %v", err)
 	}
 	_, meta, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
-	var probeErr *ProbeError
+	var probeErr *Error
 	if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorAuth || probeErr.Stage != StageDiscover || !probeErr.Authenticate {
 		t.Fatalf("error = %#v", callErr)
 	}
@@ -325,7 +325,7 @@ func TestHTTP_BoundsTimeoutAndNoRetry(t *testing.T) {
 				defer cancel()
 			}
 			_, _, callErr := transport.Call(ctx, modernDiscoverRequest(1, ModernVersion))
-			var probeErr *ProbeError
+			var probeErr *Error
 			if !errors.As(callErr, &probeErr) || probeErr.Kind != tt.kind {
 				t.Fatalf("error = %#v, want kind %s", callErr, tt.kind)
 			}
@@ -353,7 +353,7 @@ func TestHTTP_NoRetryTransportFailures(t *testing.T) {
 			return nil, &net.DNSError{Err: "no such host", Name: "CANARY-HOST"}
 		})
 		_, _, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
-		var probeErr *ProbeError
+		var probeErr *Error
 		if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorTransport || calls.Load() != 1 {
 			t.Fatalf("error = %#v, calls = %d", callErr, calls.Load())
 		}
@@ -375,7 +375,7 @@ func TestHTTP_NoRetryTransportFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
-		var probeErr *ProbeError
+		var probeErr *Error
 		if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorTransport {
 			t.Fatalf("error = %#v", callErr)
 		}
@@ -412,7 +412,7 @@ func TestHTTP_ClearNonAuthLegacyEvidenceOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, meta, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
-			var probeErr *ProbeError
+			var probeErr *Error
 			if !errors.As(callErr, &probeErr) {
 				t.Fatalf("error = %#v", callErr)
 			}

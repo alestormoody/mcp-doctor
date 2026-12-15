@@ -62,9 +62,9 @@ type responseEnvelope struct {
 	Error   json.RawMessage `json:"error"`
 }
 
-func decodeEnvelope(stage Stage, expectedID int64, body []byte, maxBytes int64) (json.RawMessage, *ProbeError) {
-	malformed := func() (json.RawMessage, *ProbeError) {
-		return nil, &ProbeError{Kind: ErrorMalformed, Stage: stage}
+func decodeEnvelope(stage Stage, expectedID int64, body []byte, maxBytes int64) (json.RawMessage, *Error) {
+	malformed := func() (json.RawMessage, *Error) {
+		return nil, &Error{Kind: ErrorMalformed, Stage: stage}
 	}
 	if maxBytes < 0 || int64(len(body)) > maxBytes {
 		return malformed()
@@ -106,12 +106,12 @@ func decodeEnvelope(stage Stage, expectedID int64, body []byte, maxBytes int64) 
 		if err != nil {
 			return malformed()
 		}
-		return nil, &ProbeError{Kind: ErrorRPC, Stage: stage, RPCCode: &code}
+		return nil, &Error{Kind: ErrorRPC, Stage: stage, RPCCode: &code}
 	}
 	return envelope.Result, nil
 }
 
-func decodeHandshake(era Era, expectedID int64, body []byte, maxBytes int64) (string, Capabilities, *ProbeError) {
+func decodeHandshake(era Era, expectedID int64, body []byte, maxBytes int64) (string, Capabilities, *Error) {
 	stage := StageInitialize
 	if era == EraModern {
 		stage = StageDiscover
@@ -128,21 +128,21 @@ func decodeHandshake(era Era, expectedID int64, body []byte, maxBytes int64) (st
 		CacheScope      string          `json:"cacheScope"`
 	}
 	if err := json.Unmarshal(result, &handshake); err != nil {
-		return "", Capabilities{}, &ProbeError{Kind: ErrorHandshake, Stage: stage}
+		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
 	wantVersion := LegacyVersion
 	if era == EraModern {
 		wantVersion = ModernVersion
 	}
 	if handshake.ProtocolVersion != wantVersion {
-		return "", Capabilities{}, &ProbeError{Kind: ErrorHandshake, Stage: stage}
+		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
 	capabilities, ok := decodeCapabilities(handshake.Capabilities)
 	if !ok {
-		return "", Capabilities{}, &ProbeError{Kind: ErrorHandshake, Stage: stage}
+		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
 	if era == EraModern && (handshake.ResultType != "complete" || handshake.TTLMillis == nil || *handshake.TTLMillis <= 0 || handshake.CacheScope == "") {
-		return "", Capabilities{}, &ProbeError{Kind: ErrorHandshake, Stage: stage}
+		return "", Capabilities{}, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
 	return handshake.ProtocolVersion, capabilities, nil
 }
@@ -182,10 +182,10 @@ func declaredCapability(fields map[string]json.RawMessage, name string) (bool, b
 	return true, true
 }
 
-func decodeList(era Era, expectedID int64, method string, body []byte, maxBytes int64) (ListOutcome, *ProbeError) {
+func decodeList(era Era, expectedID int64, method string, body []byte, maxBytes int64) (ListOutcome, *Error) {
 	stage, field, ok := listShape(method)
 	if !ok {
-		err := &ProbeError{Kind: ErrorMalformed, Stage: stage}
+		err := &Error{Kind: ErrorMalformed, Stage: stage}
 		return ListOutcome{Method: method, Error: err}, err
 	}
 	result, envelopeErr := decodeEnvelope(stage, expectedID, body, maxBytes)
@@ -194,17 +194,17 @@ func decodeList(era Era, expectedID int64, method string, body []byte, maxBytes 
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(result, &fields); err != nil || fields == nil {
-		probeErr := &ProbeError{Kind: ErrorMalformed, Stage: stage}
+		probeErr := &Error{Kind: ErrorMalformed, Stage: stage}
 		return ListOutcome{Method: method, Error: probeErr}, probeErr
 	}
 	itemsRaw, present := fields[field]
 	var items []json.RawMessage
 	if !present || json.Unmarshal(itemsRaw, &items) != nil || items == nil {
-		probeErr := &ProbeError{Kind: ErrorMalformed, Stage: stage}
+		probeErr := &Error{Kind: ErrorMalformed, Stage: stage}
 		return ListOutcome{Method: method, Error: probeErr}, probeErr
 	}
 	if era == EraModern && !validModernResult(fields) {
-		probeErr := &ProbeError{Kind: ErrorMalformed, Stage: stage}
+		probeErr := &Error{Kind: ErrorMalformed, Stage: stage}
 		return ListOutcome{Method: method, Error: probeErr}, probeErr
 	}
 	_, more := fields["nextCursor"]
@@ -236,7 +236,7 @@ func listShape(method string) (Stage, string, bool) {
 	}
 }
 
-func allowsLegacyFallback(probeErr *ProbeError, httpStatus int) bool {
+func allowsLegacyFallback(probeErr *Error, httpStatus int) bool {
 	if probeErr == nil || probeErr.Stage != StageDiscover {
 		return false
 	}

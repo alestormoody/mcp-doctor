@@ -42,7 +42,7 @@ func newStdioCarrier(config stdioConfig) (*stdioCarrier, error) {
 	transport := &stdioCarrier{config: config}
 	process, err := config.Starter(config.Spec)
 	if err != nil {
-		return nil, &ProbeError{Kind: ErrorStart, Stage: StageStart, cause: err}
+		return nil, &Error{Kind: ErrorStart, Stage: StageStart, cause: err}
 	}
 	transport.attach(process)
 	return transport, nil
@@ -62,7 +62,7 @@ func (s *stdioCarrier) Call(ctx context.Context, request wireRequest) ([]byte, w
 		Params  json.RawMessage `json:"params"`
 	}{JSONRPC: "2.0", ID: request.ID, Method: request.Method, Params: request.Params})
 	if err != nil || int64(len(payload)+1) > s.config.MaxBytes {
-		return nil, wireMeta{}, &ProbeError{Kind: ErrorMalformed, Stage: stage, cause: errStdioLimit}
+		return nil, wireMeta{}, &Error{Kind: ErrorMalformed, Stage: stage, cause: errStdioLimit}
 	}
 	payload = append(payload, '\n')
 	if err := s.write(ctx, payload, stage); err != nil {
@@ -89,7 +89,7 @@ func (s *stdioCarrier) Notify(ctx context.Context, method string, params json.Ra
 		Params  json.RawMessage `json:"params"`
 	}{JSONRPC: "2.0", Method: method, Params: params})
 	if err != nil || int64(len(payload)+1) > s.config.MaxBytes {
-		return &ProbeError{Kind: ErrorMalformed, Stage: stage, cause: errStdioLimit}
+		return &Error{Kind: ErrorMalformed, Stage: stage, cause: errStdioLimit}
 	}
 	if err := s.write(ctx, append(payload, '\n'), stage); err != nil {
 		_ = s.closeProcess()
@@ -105,16 +105,16 @@ func (s *stdioCarrier) RestartLegacy() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.restarted {
-		return &ProbeError{Kind: ErrorHandshake, Stage: StageInitialize, cause: errStdioRestart}
+		return &Error{Kind: ErrorHandshake, Stage: StageInitialize, cause: errStdioRestart}
 	}
 	s.restarted = true
 	if err := s.closeProcess(); err != nil {
-		return &ProbeError{Kind: ErrorCleanup, Stage: StageCleanup, cause: err}
+		return &Error{Kind: ErrorCleanup, Stage: StageCleanup, cause: err}
 	}
 	process, err := s.config.Starter(s.config.Spec)
 	if err != nil {
 		s.closed = true
-		return &ProbeError{Kind: ErrorStart, Stage: StageStart, cause: err}
+		return &Error{Kind: ErrorStart, Stage: StageStart, cause: err}
 	}
 	s.attach(process)
 	return nil
@@ -128,7 +128,7 @@ func (s *stdioCarrier) Close() error {
 	}
 	s.closed = true
 	if err := s.closeProcess(); err != nil {
-		return &ProbeError{Kind: ErrorCleanup, Stage: StageCleanup, cause: err}
+		return &Error{Kind: ErrorCleanup, Stage: StageCleanup, cause: err}
 	}
 	return nil
 }
@@ -145,7 +145,7 @@ func (s *stdioCarrier) attach(process ownedProcess) {
 
 func (s *stdioCarrier) ready(stage Stage) error {
 	if s.closed || s.process == nil || s.processDone {
-		return &ProbeError{Kind: ErrorTransport, Stage: stage, cause: io.ErrClosedPipe}
+		return &Error{Kind: ErrorTransport, Stage: stage, cause: io.ErrClosedPipe}
 	}
 	return nil
 }
@@ -167,10 +167,10 @@ func (s *stdioCarrier) write(ctx context.Context, payload []byte, stage Stage) e
 	select {
 	case <-ctx.Done():
 		_ = s.closeProcess()
-		return &ProbeError{Kind: ErrorTimeout, Stage: stage, cause: ctx.Err()}
+		return &Error{Kind: ErrorTimeout, Stage: stage, cause: ctx.Err()}
 	case err := <-result:
 		if err != nil {
-			return &ProbeError{Kind: ErrorTransport, Stage: stage, cause: err}
+			return &Error{Kind: ErrorTransport, Stage: stage, cause: err}
 		}
 		return nil
 	}
@@ -189,7 +189,7 @@ func (s *stdioCarrier) read(ctx context.Context, expectedID int64, stage Stage) 
 	select {
 	case <-ctx.Done():
 		_ = s.closeProcess()
-		return nil, &ProbeError{Kind: ErrorTimeout, Stage: stage, cause: ctx.Err()}
+		return nil, &Error{Kind: ErrorTimeout, Stage: stage, cause: ctx.Err()}
 	case response := <-resultChannel:
 		if response.err == nil {
 			return response.body, nil
@@ -198,7 +198,7 @@ func (s *stdioCarrier) read(ctx context.Context, expectedID int64, stage Stage) 
 		if errors.Is(response.err, io.EOF) || errors.Is(response.err, io.ErrClosedPipe) {
 			kind = ErrorTransport
 		}
-		return nil, &ProbeError{Kind: kind, Stage: stage, cause: response.err}
+		return nil, &Error{Kind: kind, Stage: stage, cause: response.err}
 	}
 }
 

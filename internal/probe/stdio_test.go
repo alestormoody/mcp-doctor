@@ -61,7 +61,7 @@ func TestStdio_Errors(t *testing.T) {
 			}
 			defer func() { _ = transport.Close() }()
 			_, _, callErr := transport.Call(context.Background(), wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
-			var probeErr *ProbeError
+			var probeErr *Error
 			if !errors.As(callErr, &probeErr) || probeErr.Kind != tc.kind || probeErr.Stage != StageDiscover {
 				t.Fatalf("Call error = %#v", callErr)
 			}
@@ -87,7 +87,7 @@ func TestStdio_Bounds(t *testing.T) {
 			}
 			defer func() { _ = transport.Close() }()
 			_, _, callErr := transport.Call(context.Background(), wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
-			var probeErr *ProbeError
+			var probeErr *Error
 			if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorMalformed {
 				t.Fatalf("Call error = %#v", callErr)
 			}
@@ -120,7 +120,7 @@ func TestStdio_Timeout(t *testing.T) {
 			ctx, cancel := tc.context()
 			defer cancel()
 			_, _, callErr := transport.Call(ctx, wireRequest{ID: 1, Method: MethodDiscover, Params: jsonObject(`{}`)})
-			var probeErr *ProbeError
+			var probeErr *Error
 			if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorTimeout || proc.closeCount != 1 {
 				t.Fatalf("Call error/close = %#v, %d", callErr, proc.closeCount)
 			}

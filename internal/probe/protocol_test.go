@@ -17,7 +17,7 @@ func TestProbeTypes(t *testing.T) {
 		Capabilities:    Capabilities{Tools: true, Resources: true, Prompts: true},
 		Lists: []ListOutcome{
 			{Method: MethodToolsList, Count: 2, More: true},
-			{Method: MethodResourcesList, Error: &ProbeError{Kind: ErrorRPC, Stage: StageResourcesList, RPCCode: &rpcCode}},
+			{Method: MethodResourcesList, Error: &Error{Kind: ErrorRPC, Stage: StageResourcesList, RPCCode: &rpcCode}},
 		},
 	}
 	if result.Era != EraModern || result.ProtocolVersion != ModernVersion || len(result.Lists) != 2 {
@@ -44,7 +44,7 @@ func TestProbeTypes(t *testing.T) {
 func TestProbeErrorRedaction(t *testing.T) {
 	const canary = "CANARY-PROBE-SECRET"
 	rpcCode := int64(-32000)
-	cases := []*ProbeError{
+	cases := []*Error{
 		{Kind: ErrorStart, Stage: StageStart, cause: errors.New(canary)},
 		{Kind: ErrorTransport, Stage: StageDiscover, cause: fmt.Errorf("https://user:%s@example.test/private", canary)},
 		{Kind: ErrorRPC, Stage: StageToolsList, RPCCode: &rpcCode, cause: errors.New(canary)},
@@ -53,7 +53,7 @@ func TestProbeErrorRedaction(t *testing.T) {
 	for _, err := range cases {
 		for _, rendered := range []string{err.Error(), fmt.Sprint(err)} {
 			if strings.Contains(rendered, canary) {
-				t.Errorf("ProbeError leaked cause: %q", rendered)
+				t.Errorf("Error leaked cause: %q", rendered)
 			}
 		}
 	}
@@ -224,20 +224,20 @@ func TestProtocol_Fallback(t *testing.T) {
 	unsupportedVersion := int64(-32022)
 	tests := []struct {
 		name   string
-		err    *ProbeError
+		err    *Error
 		status int
 		want   bool
 	}{
-		{"method not found", &ProbeError{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &methodNotFound}, 0, true},
-		{"clear HTTP legacy", &ProbeError{Kind: ErrorHandshake, Stage: StageDiscover}, 404, true},
-		{"other legacy HTTP client error", &ProbeError{Kind: ErrorHandshake, Stage: StageDiscover}, 400, true},
-		{"unsupported modern version", &ProbeError{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &unsupportedVersion}, 0, false},
-		{"auth", &ProbeError{Kind: ErrorAuth, Stage: StageDiscover}, 401, false},
-		{"forbidden", &ProbeError{Kind: ErrorAuth, Stage: StageDiscover}, 403, false},
-		{"timeout", &ProbeError{Kind: ErrorTimeout, Stage: StageDiscover}, 0, false},
-		{"transport", &ProbeError{Kind: ErrorTransport, Stage: StageDiscover}, 0, false},
-		{"server error", &ProbeError{Kind: ErrorTransport, Stage: StageDiscover}, 500, false},
-		{"redirect", &ProbeError{Kind: ErrorTransport, Stage: StageDiscover}, 302, false},
+		{"method not found", &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &methodNotFound}, 0, true},
+		{"clear HTTP legacy", &Error{Kind: ErrorHandshake, Stage: StageDiscover}, 404, true},
+		{"other legacy HTTP client error", &Error{Kind: ErrorHandshake, Stage: StageDiscover}, 400, true},
+		{"unsupported modern version", &Error{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &unsupportedVersion}, 0, false},
+		{"auth", &Error{Kind: ErrorAuth, Stage: StageDiscover}, 401, false},
+		{"forbidden", &Error{Kind: ErrorAuth, Stage: StageDiscover}, 403, false},
+		{"timeout", &Error{Kind: ErrorTimeout, Stage: StageDiscover}, 0, false},
+		{"transport", &Error{Kind: ErrorTransport, Stage: StageDiscover}, 0, false},
+		{"server error", &Error{Kind: ErrorTransport, Stage: StageDiscover}, 500, false},
+		{"redirect", &Error{Kind: ErrorTransport, Stage: StageDiscover}, 302, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

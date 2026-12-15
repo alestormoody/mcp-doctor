@@ -9,57 +9,84 @@ import (
 )
 
 const (
+	// ModernVersion is the supported stateless discovery protocol version.
 	ModernVersion = "2026-07-28"
+	// LegacyVersion is the supported initialize-based protocol version.
 	LegacyVersion = "2025-11-25"
 
-	MethodDiscover      = "server/discover"
-	MethodInitialize    = "initialize"
-	MethodInitialized   = "notifications/initialized"
-	MethodToolsList     = "tools/list"
+	// MethodDiscover identifies modern server discovery.
+	MethodDiscover = "server/discover"
+	// MethodInitialize identifies the legacy initialization request.
+	MethodInitialize = "initialize"
+	// MethodInitialized identifies the legacy initialization notification.
+	MethodInitialized = "notifications/initialized"
+	// MethodToolsList identifies first-page tool listing.
+	MethodToolsList = "tools/list"
+	// MethodResourcesList identifies first-page resource listing.
 	MethodResourcesList = "resources/list"
-	MethodPromptsList   = "prompts/list"
+	// MethodPromptsList identifies first-page prompt listing.
+	MethodPromptsList = "prompts/list"
 )
 
 // Era is the MCP lifecycle generation negotiated with a server.
 type Era string
 
 const (
+	// EraUnknown indicates that negotiation has not selected an era.
 	EraUnknown Era = "unknown"
-	EraModern  Era = "modern"
-	EraLegacy  Era = "legacy"
+	// EraModern identifies the stateless discovery lifecycle.
+	EraModern Era = "modern"
+	// EraLegacy identifies the initialize-based lifecycle.
+	EraLegacy Era = "legacy"
 )
 
 // Stage identifies the bounded operation that produced an outcome.
 type Stage string
 
 const (
-	StageStart         Stage = "start"
-	StageDiscover      Stage = "discover"
-	StageInitialize    Stage = "initialize"
-	StageInitialized   Stage = "initialized"
-	StageToolsList     Stage = "tools-list"
+	// StageStart identifies server or carrier startup.
+	StageStart Stage = "start"
+	// StageDiscover identifies modern server discovery.
+	StageDiscover Stage = "discover"
+	// StageInitialize identifies legacy initialization.
+	StageInitialize Stage = "initialize"
+	// StageInitialized identifies the legacy initialized notification.
+	StageInitialized Stage = "initialized"
+	// StageToolsList identifies tool listing.
+	StageToolsList Stage = "tools-list"
+	// StageResourcesList identifies resource listing.
 	StageResourcesList Stage = "resources-list"
-	StagePromptsList   Stage = "prompts-list"
-	StageCleanup       Stage = "cleanup"
+	// StagePromptsList identifies prompt listing.
+	StagePromptsList Stage = "prompts-list"
+	// StageCleanup identifies transport or process cleanup.
+	StageCleanup Stage = "cleanup"
 )
 
 // ErrorKind is a safe, finite classification. It never contains remote text.
 type ErrorKind string
 
 const (
-	ErrorStart     ErrorKind = "start"
+	// ErrorStart classifies startup failures.
+	ErrorStart ErrorKind = "start"
+	// ErrorTransport classifies carrier and connection failures.
 	ErrorTransport ErrorKind = "transport"
-	ErrorTimeout   ErrorKind = "timeout"
+	// ErrorTimeout classifies bounded operation timeouts.
+	ErrorTimeout ErrorKind = "timeout"
+	// ErrorMalformed classifies malformed or nonconformant messages.
 	ErrorMalformed ErrorKind = "malformed"
+	// ErrorHandshake classifies negotiation and version failures.
 	ErrorHandshake ErrorKind = "handshake"
-	ErrorRPC       ErrorKind = "rpc"
-	ErrorAuth      ErrorKind = "authentication"
-	ErrorCleanup   ErrorKind = "cleanup"
+	// ErrorRPC classifies safe JSON-RPC error responses.
+	ErrorRPC ErrorKind = "rpc"
+	// ErrorAuth classifies authentication failures.
+	ErrorAuth ErrorKind = "authentication"
+	// ErrorCleanup classifies cleanup failures.
+	ErrorCleanup ErrorKind = "cleanup"
 )
 
-// ProbeError preserves only facts safe to render. cause is intentionally
+// Error preserves only facts safe to render. cause is intentionally
 // unexported and never included by Error.
-type ProbeError struct {
+type Error struct {
 	Kind         ErrorKind
 	Stage        Stage
 	RPCCode      *int64
@@ -68,7 +95,7 @@ type ProbeError struct {
 }
 
 // Error returns a fixed diagnostic description without remote or configured values.
-func (e *ProbeError) Error() string {
+func (e *Error) Error() string {
 	if e == nil {
 		return ""
 	}
@@ -98,7 +125,7 @@ type ListOutcome struct {
 	Method string
 	Count  int
 	More   bool
-	Error  *ProbeError
+	Error  *Error
 }
 
 // Result is the safe output of one authorized probe.
@@ -107,7 +134,7 @@ type Result struct {
 	ProtocolVersion string
 	Capabilities    Capabilities
 	Lists           []ListOutcome
-	Error           *ProbeError
+	Error           *Error
 }
 
 // Options bounds every stage and the overall probe.
