@@ -88,6 +88,10 @@ func TestProcessTree_Windows(t *testing.T) {
 				MaxBytes: 1024,
 			})
 			if err != nil {
+				var protocolErr *Error
+				if errors.As(err, &protocolErr) {
+					t.Fatalf("%v (internal cause: %v)", err, protocolErr.cause)
+				}
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = transport.Close() })
