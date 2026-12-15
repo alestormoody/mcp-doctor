@@ -342,7 +342,7 @@ func (realWindowsProcessOps) waitProcessTimeout(process windows.Handle, timeout 
 	if millis < 1 {
 		millis = 1
 	}
-	result, err := windows.WaitForSingleObject(process, uint32(millis)) //nolint:gosec // The fixed cleanup timeout is far below uint32 overflow.
+	result, err := windows.WaitForSingleObject(process, uint32(millis))
 	if err != nil {
 		return err
 	}
