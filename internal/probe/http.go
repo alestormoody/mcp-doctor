@@ -231,12 +231,16 @@ func (h *httpCarrier) send(ctx context.Context, httpMethod, rpcMethod string, pa
 		return nil, meta, &Error{Kind: ErrorAuth, Stage: stage, Authenticate: meta.Authenticate}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_ = response.Body.Close()
-		kind := ErrorTransport
-		if response.StatusCode >= 400 && response.StatusCode < 500 {
-			kind = ErrorHandshake
+		defer func() { _ = response.Body.Close() }()
+		if response.StatusCode < 400 || response.StatusCode >= 500 {
+			return nil, meta, &Error{Kind: ErrorTransport, Stage: stage}
 		}
-		return nil, meta, &Error{Kind: kind, Stage: stage}
+		// An unreadable body carries no evidence beyond the HTTP status.
+		body, _ := readBounded(response.Body, h.maxBytes)
+		if code := rpcErrorCode(body); code != nil {
+			return nil, meta, &Error{Kind: ErrorRPC, Stage: stage, RPCCode: code}
+		}
+		return nil, meta, &Error{Kind: ErrorHandshake, Stage: stage}
 	}
 	if session := response.Header.Get("Mcp-Session-Id"); rpcMethod == MethodInitialize && session != "" {
 		h.setSession(session)
@@ -266,6 +270,21 @@ func (h *httpCarrier) readResponse(response *http.Response, expectedID int64, st
 	default:
 		return nil, &Error{Kind: ErrorMalformed, Stage: stage}
 	}
+}
+
+// rpcErrorCode extracts the code of a JSON-RPC error sent with an HTTP error
+// status. The id is optional there, so decodeEnvelope is too strict.
+func rpcErrorCode(body []byte) *int64 {
+	var envelope struct {
+		JSONRPC string `json:"jsonrpc"`
+		Error   struct {
+			Code *int64 `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &envelope) != nil || envelope.JSONRPC != "2.0" {
+		return nil
+	}
+	return envelope.Error.Code
 }
 
 func httpBodyError(stage Stage, err error) *Error {

@@ -487,6 +487,52 @@ func TestHTTP_ClearNonAuthLegacyEvidenceOnly(t *testing.T) {
 	}
 }
 
+func TestHTTP_ErrorBodyDecidesFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		code   int64
+		want   bool
+	}{
+		{name: "unsupported version", status: 400, body: `{"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"CANARY-BODY","data":{"supported":["2027-01-01"]}}}`, code: -32022},
+		{name: "header mismatch without id", status: 400, body: `{"jsonrpc":"2.0","error":{"code":-32020,"message":"CANARY-BODY"}}`, code: -32020},
+		{name: "legacy code", status: 400, body: `{"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"CANARY-BODY"}}`, code: -32000, want: true},
+		{name: "method not found", status: 404, body: `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"CANARY-BODY"}}`, code: -32601, want: true},
+		{name: "oversized", status: 400, body: `{"jsonrpc":"2.0","error":{"code":-32022,"message":"` + strings.Repeat("x", 4096) + `"}}`, want: true},
+		{name: "not JSON-RPC", status: 400, body: `{"error":{"code":-32022}}`, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+			transport, err := newHTTPCarrier(diag.NewSecret(server.URL), nil, 4096)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, meta, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
+			var probeErr *Error
+			if !errors.As(callErr, &probeErr) || strings.Contains(callErr.Error(), "CANARY") {
+				t.Fatalf("error = %#v", callErr)
+			}
+			if tt.code == 0 && (probeErr.Kind != ErrorHandshake || probeErr.RPCCode != nil) {
+				t.Fatalf("error = %v, want handshake", probeErr)
+			}
+			if tt.code != 0 && (probeErr.Kind != ErrorRPC || probeErr.RPCCode == nil || *probeErr.RPCCode != tt.code) {
+				t.Fatalf("error = %v, want code %d", probeErr, tt.code)
+			}
+			if got := allowsLegacyFallback(probeErr, meta.HTTPStatus); got != tt.want {
+				t.Fatalf("allowsLegacyFallback = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
