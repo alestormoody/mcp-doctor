@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"bufio"
 	"encoding/json"
 	"io"
 	"os"
@@ -20,6 +21,9 @@ const (
 // TestProbeHelperProcess is invoked in a subprocess by the process transport tests.
 func TestProbeHelperProcess(_ *testing.T) {
 	switch os.Getenv(helperModeEnv) {
+	case "probe-modern", "probe-legacy":
+		serveProbeHelper()
+		os.Exit(0)
 	case "inspect":
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -56,6 +60,46 @@ func TestProbeHelperProcess(_ *testing.T) {
 		select {}
 	default:
 		return
+	}
+}
+
+func serveProbeHelper() {
+	if os.Getenv("MCP_DOCTOR_TEST_VALUE") != "configured" {
+		os.Exit(96)
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	encoder := json.NewEncoder(os.Stdout)
+	for scanner.Scan() {
+		var request struct {
+			ID     *int64 `json:"id"`
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &request) != nil {
+			os.Exit(97)
+		}
+		if request.ID == nil {
+			continue
+		}
+		var result any
+		switch request.Method {
+		case MethodDiscover:
+			if os.Getenv(helperModeEnv) == "probe-legacy" {
+				_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": *request.ID, "error": map[string]any{"code": -32601}})
+				continue
+			}
+			result = map[string]any{"protocolVersion": ModernVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "resultType": "complete", "ttlMs": 1, "cacheScope": "private"}
+		case MethodInitialize:
+			result = map[string]any{"protocolVersion": LegacyVersion, "capabilities": map[string]any{"resources": map[string]any{}}}
+		case MethodToolsList:
+			result = map[string]any{"tools": []any{}, "resultType": "complete", "ttlMs": 1, "cacheScope": "private"}
+		case MethodResourcesList:
+			result = map[string]any{"resources": []any{}}
+		default:
+			os.Exit(98)
+		}
+		if encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": *request.ID, "result": result}) != nil {
+			os.Exit(99)
+		}
 	}
 }
 

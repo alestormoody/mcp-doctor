@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -289,6 +291,119 @@ func TestProbe_CleanupAndUnsupportedTransport(t *testing.T) {
 	}
 }
 
+func TestProbe_RealStdioModernAndLegacy(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		era        Era
+		method     string
+	}{
+		{name: "modern", mode: "probe-modern", era: EraModern, method: MethodToolsList},
+		{name: "legacy fresh process", mode: "probe-legacy", era: EraLegacy, method: MethodResourcesList},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := Probe(context.Background(), clients.Server{
+				Transport: "stdio",
+				Command:   os.Args[0],
+				Args:      []diag.Secret{diag.NewSecret("-test.run=^TestProbeHelperProcess$")},
+				Env: map[string]diag.Secret{
+					helperModeEnv:           diag.NewSecret(tc.mode),
+					"MCP_DOCTOR_TEST_VALUE": diag.NewSecret("configured"),
+				},
+				Cwd: t.TempDir(),
+			}, testProbeOptions())
+			if result.Error != nil || result.Era != tc.era || len(result.Lists) != 1 || result.Lists[0].Method != tc.method {
+				t.Fatalf("real stdio result = %+v", result)
+			}
+		})
+	}
+}
+
+func TestProbe_StdioInputAndEnvironmentSafety(t *testing.T) {
+	options := testProbeOptions()
+	for _, server := range []clients.Server{
+		{Transport: "stdio", Command: os.Args[0], Env: map[string]diag.Secret{"": diag.NewSecret("value")}},
+		{Transport: "stdio", Command: os.Args[0], Env: map[string]diag.Secret{"BAD=KEY": diag.NewSecret("value")}},
+		{Transport: "stdio", Command: os.Args[0], Env: map[string]diag.Secret{"KEY": diag.NewSecret("bad\x00value")}},
+	} {
+		result := Probe(context.Background(), server, options)
+		if result.Error == nil || result.Error.Kind != ErrorStart || result.Error.Stage != StageStart {
+			t.Fatalf("unsafe environment accepted: %+v", result)
+		}
+	}
+
+	environment := []string{"KEEP=one", "REPLACE=old"}
+	environment = setEnvironment(environment, "REPLACE", "new")
+	environment = setEnvironment(environment, "ADDED", "value")
+	if got, want := environment, []string{"KEEP=one", "REPLACE=new", "ADDED=value"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("environment = %v, want %v", got, want)
+	}
+	if runtime.GOOS == "windows" {
+		if got := setEnvironment([]string{"Path=old"}, "PATH", "new"); !reflect.DeepEqual(got, []string{"PATH=new"}) {
+			t.Fatalf("case-insensitive environment = %v", got)
+		}
+	}
+}
+
+func TestProbe_DefaultsErrorMappingAndCleanupPrecedence(t *testing.T) {
+	defaults := normalizedOptions(Options{})
+	if defaults != DefaultOptions() {
+		t.Fatalf("normalized defaults = %+v", defaults)
+	}
+	partial := normalizedOptions(Options{OverallTimeout: time.Second, MaxMessageBytes: 7})
+	if partial.OverallTimeout != time.Second || partial.HandshakeTimeout != 10*time.Second || partial.ListTimeout != 5*time.Second || partial.MaxMessageBytes != 7 {
+		t.Fatalf("normalized partial options = %+v", partial)
+	}
+
+	typed := &Error{Kind: ErrorAuth, Stage: StageDiscover}
+	if got := asProbeError(typed, ErrorTransport, StageStart); got != typed {
+		t.Fatalf("typed error not preserved: %p != %p", got, typed)
+	}
+	if got := asProbeError(context.DeadlineExceeded, ErrorTransport, StageDiscover); got.Kind != ErrorTimeout || got.Stage != StageDiscover {
+		t.Fatalf("deadline mapping = %+v", got)
+	}
+	if got := asProbeError(errors.New("CANARY"), ErrorCleanup, StageCleanup); got.Kind != ErrorCleanup || strings.Contains(got.Error(), "CANARY") {
+		t.Fatalf("safe generic mapping = %v", got)
+	}
+
+	cleanupFailure := &scriptedCarrier{
+		call: func(request wireRequest) ([]byte, wireMeta, error) {
+			return probeRPCResult(request.ID, `{"protocolVersion":"`+ModernVersion+`","capabilities":{},"resultType":"complete","ttlMs":1,"cacheScope":"private"}`), wireMeta{}, nil
+		},
+		closeErr: errors.New("CANARY-cleanup"),
+	}
+	result := probeCarrier(context.Background(), cleanupFailure, testProbeOptions(), false)
+	if result.Error == nil || result.Error.Kind != ErrorCleanup || strings.Contains(result.Error.Error(), "CANARY") {
+		t.Fatalf("cleanup result = %+v", result)
+	}
+
+	primaryFailure := &scriptedCarrier{
+		call:     func(wireRequest) ([]byte, wireMeta, error) { return []byte(`{`), wireMeta{}, nil },
+		closeErr: errors.New("cleanup"),
+	}
+	result = probeCarrier(context.Background(), primaryFailure, testProbeOptions(), false)
+	if result.Error == nil || result.Error.Kind != ErrorMalformed {
+		t.Fatalf("cleanup replaced primary failure: %+v", result)
+	}
+}
+
+func TestProbe_SSEEventFilteringAndBounds(t *testing.T) {
+	matching := probeRPCResult(7, `{"ok":true}`)
+	body := []byte(": keepalive\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{}}\n\ndata: " + string(matching) + "\n\n")
+	message, err := matchingSSEMessage(body, 7, 4096)
+	if err != nil || !reflect.DeepEqual(message, matching) {
+		t.Fatalf("matching SSE message = %s, %v", message, err)
+	}
+	if _, err := matchingSSEMessage([]byte("data: {bad}\n\n"), 7, 4096); err == nil {
+		t.Fatal("malformed SSE data accepted")
+	}
+	if _, err := matchingSSEMessage([]byte("data: {}\n\n"), 7, 4096); err == nil {
+		t.Fatal("SSE stream without matching response accepted")
+	}
+	if _, err := matchingSSEMessage([]byte("data: "+string(matching)+"\n\n"), 7, 8); !errors.Is(err, errHTTPBodyTooLarge) {
+		t.Fatalf("oversized SSE error = %v", err)
+	}
+}
+
 func assertFirstPage(t *testing.T, request wireRequest) {
 	t.Helper()
 	if strings.Contains(string(request.Params), "cursor") {
@@ -316,6 +431,7 @@ type scriptedCarrier struct {
 	notifications []string
 	closeCount    int
 	restarts      int
+	closeErr      error
 }
 
 func (s *scriptedCarrier) Call(ctx context.Context, request wireRequest) ([]byte, wireMeta, error) {
@@ -358,7 +474,7 @@ func (s *scriptedCarrier) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeCount++
-	return nil
+	return s.closeErr
 }
 
 func (s *scriptedCarrier) RestartLegacy() error {
