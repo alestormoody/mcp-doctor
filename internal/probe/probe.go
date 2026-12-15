@@ -104,8 +104,13 @@ func probeCarrier(parent context.Context, transport carrier, options Options, st
 	ctx, cancel := context.WithTimeout(parent, options.OverallTimeout)
 	defer cancel()
 	defer func() {
-		if err := transport.Close(); err != nil && result.Error == nil {
-			result.Error = asProbeError(err, ErrorCleanup, StageCleanup)
+		if err := transport.Close(); err != nil {
+			cleanupErr := asProbeError(err, ErrorCleanup, StageCleanup)
+			if result.Error == nil {
+				result.Error = cleanupErr
+			} else {
+				result.CleanupError = cleanupErr
+			}
 		}
 	}()
 

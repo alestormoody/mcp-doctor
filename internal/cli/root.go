@@ -2,9 +2,13 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -16,10 +20,16 @@ var version, commit, date = "dev", "none", "unknown"
 
 // Execute runs the command line with args and returns the process exit code.
 func Execute(args []string, stdout, stderr io.Writer) int {
-	return execute(args, stdout, stderr, productionTestDependencies())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return executeContext(ctx, args, stdout, stderr, productionTestDependencies())
 }
 
 func execute(args []string, stdout, stderr io.Writer, testDeps testDependencies) int {
+	return executeContext(context.Background(), args, stdout, stderr, testDeps)
+}
+
+func executeContext(ctx context.Context, args []string, stdout, stderr io.Writer, testDeps testDependencies) int {
 	// Logs go to stderr only; stdout is reserved for results.
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, nil)))
 
@@ -45,7 +55,7 @@ func execute(args []string, stdout, stderr io.Writer, testDeps testDependencies)
 	})
 	root.AddCommand(newClientsCmd(&exit), newServersCmd(&exit), newValidateCmd(&exit), newTestCmd(&exit, testDeps))
 
-	if err := root.Execute(); err != nil {
+	if err := root.ExecuteContext(ctx); err != nil {
 		_, _ = fmt.Fprintf(stderr, "Error: %v\nRun 'mcp-doctor --help' for usage.\n", err)
 		return diag.ExitError
 	}

@@ -135,6 +135,7 @@ type Result struct {
 	Capabilities    Capabilities
 	Lists           []ListOutcome
 	Error           *Error
+	CleanupError    *Error
 }
 
 // Options bounds every stage and the overall probe.

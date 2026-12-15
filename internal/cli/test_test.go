@@ -184,6 +184,26 @@ func TestTestCommandYesAndSafeRendering(t *testing.T) {
 	}
 }
 
+func TestTestCommandReportsPrimaryAndCleanupFailures(t *testing.T) {
+	server := testServer("claude-code", "local", "stdio")
+	calls := 0
+	deps := testDeps([]clients.Server{server}, strings.NewReader(""), false, &calls)
+	deps.probe = func(context.Context, clients.Server, probe.Options) probe.Result {
+		calls++
+		return probe.Result{
+			Error:        &probe.Error{Kind: probe.ErrorTimeout, Stage: probe.StageDiscover},
+			CleanupError: &probe.Error{Kind: probe.ErrorCleanup, Stage: probe.StageCleanup},
+		}
+	}
+	code, out, _, err := runTestCmd(t, deps, "--yes", "claude-code:local")
+	if err != nil || code == 0 || calls != 1 {
+		t.Fatalf("code=%d calls=%d err=%v", code, calls, err)
+	}
+	if !strings.Contains(out, "MCP_PROT_003") || !strings.Contains(out, "MCP_PROC_001") {
+		t.Fatalf("primary and cleanup findings not both rendered:\n%s", out)
+	}
+}
+
 func TestTestCommandHelpStatesAuthority(t *testing.T) {
 	calls := 0
 	_, out, _, err := runTestCmd(t, testDeps(nil, strings.NewReader(""), false, &calls), "--help")

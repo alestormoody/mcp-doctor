@@ -43,6 +43,10 @@ func newStdioCarrier(config stdioConfig) (*stdioCarrier, error) {
 	transport := &stdioCarrier{config: config}
 	process, err := config.Starter(config.Spec)
 	if err != nil {
+		var cleanupErr *processCleanupError
+		if errors.As(err, &cleanupErr) {
+			return nil, &Error{Kind: ErrorCleanup, Stage: StageCleanup, cause: cleanupErr}
+		}
 		return nil, &Error{Kind: ErrorStart, Stage: StageStart, cause: err}
 	}
 	transport.attach(process)

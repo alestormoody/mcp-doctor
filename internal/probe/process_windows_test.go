@@ -241,6 +241,20 @@ func TestWindowsProcessSetupFailuresCleanUp(t *testing.T) {
 	}
 }
 
+func TestWindowsProcessSetupCleanupWaitIsBounded(t *testing.T) {
+	ops := newFakeWindowsProcessOps()
+	ops.failEvent = "create-job"
+	ops.waitTimeoutErr = true
+	proc, err := startWindowsProcess(processSpec{Command: `C:\server.exe`}, ops)
+	var cleanupErr *processCleanupError
+	if proc != nil || !errors.As(err, &cleanupErr) {
+		t.Fatalf("startWindowsProcess = %#v, %v; want cleanup error", proc, err)
+	}
+	if ops.waitCount != 1 {
+		t.Fatalf("bounded wait count = %d, want 1", ops.waitCount)
+	}
+}
+
 func TestWindowsProcessRejectsScriptsWithoutCreatingProcess(t *testing.T) {
 	for _, command := range []string{`C:\server.cmd`, `C:\SERVER.BAT`} {
 		ops := newFakeWindowsProcessOps()
@@ -264,6 +278,7 @@ type fakeWindowsProcessOps struct {
 	jobClosed      chan struct{}
 	jobClose       sync.Once
 	pipes          map[string]*trackingWindowsPipe
+	waitTimeoutErr bool
 }
 
 func newFakeWindowsProcessOps() *fakeWindowsProcessOps {
@@ -327,6 +342,17 @@ func (o *fakeWindowsProcessOps) waitProcess(windows.Handle) error {
 		if o.failEvent == "resume-thread" {
 			<-o.jobClosed
 		}
+	}
+	return nil
+}
+
+func (o *fakeWindowsProcessOps) waitProcessTimeout(windows.Handle, time.Duration) error {
+	o.mu.Lock()
+	o.waitCount++
+	fail := o.waitTimeoutErr
+	o.mu.Unlock()
+	if fail {
+		return errors.New("forced bounded wait failure")
 	}
 	return nil
 }

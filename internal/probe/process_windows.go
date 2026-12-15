@@ -37,6 +37,7 @@ type windowsProcessOps interface {
 	resumeThread(windows.Handle) error
 	terminateProcess(windows.Handle) error
 	waitProcess(windows.Handle) error
+	waitProcessTimeout(windows.Handle, time.Duration) error
 	closeHandle(windows.Handle) error
 }
 
@@ -114,13 +115,16 @@ func cleanupWindowsLaunch(ops windowsProcessOps, launch *windowsLaunch, job wind
 	if launch.thread != 0 {
 		cleanupErr = errors.Join(cleanupErr, ops.closeHandle(launch.thread))
 	}
-	cleanupErr = errors.Join(cleanupErr, ops.waitProcess(launch.process))
+	cleanupErr = errors.Join(cleanupErr, ops.waitProcessTimeout(launch.process, windowsProcessWait))
 	cleanupErr = errors.Join(cleanupErr, ops.closeHandle(launch.process))
 	if job != 0 {
 		cleanupErr = errors.Join(cleanupErr, ops.closeHandle(job))
 	}
 	cleanupErr = errors.Join(cleanupErr, launch.stdin.Close(), launch.stdout.Close(), launch.stderr.Close())
-	return errors.Join(primary, cleanupErr)
+	if cleanupErr != nil {
+		return &processCleanupError{err: errors.Join(primary, cleanupErr)}
+	}
+	return primary
 }
 
 func (p *windowsProcess) Stdin() io.WriteCloser { return p.stdin }
@@ -329,6 +333,24 @@ func (realWindowsProcessOps) waitProcess(process windows.Handle) error {
 	}
 	if result != windows.WAIT_OBJECT_0 {
 		return fmt.Errorf("wait for process returned %#x", result)
+	}
+	return nil
+}
+
+func (realWindowsProcessOps) waitProcessTimeout(process windows.Handle, timeout time.Duration) error {
+	millis := timeout.Milliseconds()
+	if millis < 1 {
+		millis = 1
+	}
+	result, err := windows.WaitForSingleObject(process, uint32(millis)) //nolint:gosec // The fixed cleanup timeout is far below uint32 overflow.
+	if err != nil {
+		return err
+	}
+	if result == uint32(windows.WAIT_TIMEOUT) {
+		return errors.New("process did not exit during startup cleanup")
+	}
+	if result != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("bounded wait for process returned %#x", result)
 	}
 	return nil
 }

@@ -200,8 +200,11 @@ func renderTestTarget(out io.Writer, server clients.Server) error {
 
 func renderTestResult(out io.Writer, server clients.Server, result probe.Result) ([]diag.Finding, error) {
 	if result.Error != nil {
-		finding := probeFinding(server, result.Error)
-		return []diag.Finding{finding}, writeFindings(out, []diag.Finding{finding})
+		findings := []diag.Finding{probeFinding(server, result.Error)}
+		if result.CleanupError != nil {
+			findings = append(findings, probeFinding(server, result.CleanupError))
+		}
+		return findings, writeFindings(out, findings)
 	}
 	if _, err := fmt.Fprintf(out, "Protocol: %s (%s)\n", result.ProtocolVersion, result.Era); err != nil {
 		return nil, err

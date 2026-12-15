@@ -203,6 +203,16 @@ func TestStdio_Redaction(t *testing.T) {
 	}
 }
 
+func TestStdio_StartupCleanupFailureIsClassified(t *testing.T) {
+	transport, err := newStdioCarrier(stdioConfig{Spec: processSpec{Command: "fake"}, Starter: func(processSpec) (ownedProcess, error) {
+		return nil, &processCleanupError{err: errors.New("rollback timeout")}
+	}})
+	var probeErr *Error
+	if transport != nil || !errors.As(err, &probeErr) || probeErr.Kind != ErrorCleanup || probeErr.Stage != StageCleanup {
+		t.Fatalf("transport/error = %#v / %#v", transport, err)
+	}
+}
+
 func TestProcessTreeStdioExitPaths(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

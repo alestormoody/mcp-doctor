@@ -19,3 +19,11 @@ type ownedProcess interface {
 }
 
 type processStarter func(processSpec) (ownedProcess, error)
+
+type processCleanupError struct {
+	err error
+}
+
+func (e *processCleanupError) Error() string { return e.err.Error() }
+
+func (e *processCleanupError) Unwrap() error { return e.err }

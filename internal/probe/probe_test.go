@@ -381,8 +381,8 @@ func TestProbe_DefaultsErrorMappingAndCleanupPrecedence(t *testing.T) {
 		closeErr: errors.New("cleanup"),
 	}
 	result = probeCarrier(context.Background(), primaryFailure, testProbeOptions(), false)
-	if result.Error == nil || result.Error.Kind != ErrorMalformed {
-		t.Fatalf("cleanup replaced primary failure: %+v", result)
+	if result.Error == nil || result.Error.Kind != ErrorMalformed || result.CleanupError == nil || result.CleanupError.Kind != ErrorCleanup {
+		t.Fatalf("primary and cleanup failures were not both preserved: %+v", result)
 	}
 }
 
