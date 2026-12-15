@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -183,8 +184,8 @@ func TestHTTP_AuthenticationIsTypedAndRedacted(t *testing.T) {
 		t.Fatalf("newHTTPCarrier: %v", err)
 	}
 	_, meta, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
-	probeErr, ok := callErr.(*ProbeError)
-	if !ok || probeErr.Kind != ErrorAuth || probeErr.Stage != StageDiscover || !probeErr.Authenticate {
+	var probeErr *ProbeError
+	if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorAuth || probeErr.Stage != StageDiscover || !probeErr.Authenticate {
 		t.Fatalf("error = %#v", callErr)
 	}
 	if meta.HTTPStatus != http.StatusUnauthorized || !meta.Authenticate {
@@ -303,7 +304,7 @@ func TestHTTP_BoundsTimeoutAndNoRetry(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				calls.Add(1)
 				if tt.delay > 0 {
 					time.Sleep(tt.delay)
@@ -324,8 +325,8 @@ func TestHTTP_BoundsTimeoutAndNoRetry(t *testing.T) {
 				defer cancel()
 			}
 			_, _, callErr := transport.Call(ctx, modernDiscoverRequest(1, ModernVersion))
-			probeErr, ok := callErr.(*ProbeError)
-			if !ok || probeErr.Kind != tt.kind {
+			var probeErr *ProbeError
+			if !errors.As(callErr, &probeErr) || probeErr.Kind != tt.kind {
 				t.Fatalf("error = %#v, want kind %s", callErr, tt.kind)
 			}
 			if calls.Load() != 1 {
@@ -352,8 +353,8 @@ func TestHTTP_NoRetryTransportFailures(t *testing.T) {
 			return nil, &net.DNSError{Err: "no such host", Name: "CANARY-HOST"}
 		})
 		_, _, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
-		probeErr, ok := callErr.(*ProbeError)
-		if !ok || probeErr.Kind != ErrorTransport || calls.Load() != 1 {
+		var probeErr *ProbeError
+		if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorTransport || calls.Load() != 1 {
 			t.Fatalf("error = %#v, calls = %d", callErr, calls.Load())
 		}
 		if strings.Contains(callErr.Error(), "CANARY-HOST") {
@@ -363,7 +364,7 @@ func TestHTTP_NoRetryTransportFailures(t *testing.T) {
 
 	t.Run("tls verification", func(t *testing.T) {
 		var calls atomic.Int32
-		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			calls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{}}`)
@@ -374,8 +375,8 @@ func TestHTTP_NoRetryTransportFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
-		probeErr, ok := callErr.(*ProbeError)
-		if !ok || probeErr.Kind != ErrorTransport {
+		var probeErr *ProbeError
+		if !errors.As(callErr, &probeErr) || probeErr.Kind != ErrorTransport {
 			t.Fatalf("error = %#v", callErr)
 		}
 		if calls.Load() != 0 {
@@ -398,7 +399,7 @@ func TestHTTP_ClearNonAuthLegacyEvidenceOnly(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(http.StatusText(tt.status), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if tt.status == http.StatusUnauthorized {
 					w.Header().Set("WWW-Authenticate", "Bearer CANARY")
 				}
@@ -411,8 +412,8 @@ func TestHTTP_ClearNonAuthLegacyEvidenceOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, meta, callErr := transport.Call(context.Background(), modernDiscoverRequest(1, ModernVersion))
-			probeErr, ok := callErr.(*ProbeError)
-			if !ok {
+			var probeErr *ProbeError
+			if !errors.As(callErr, &probeErr) {
 				t.Fatalf("error = %#v", callErr)
 			}
 			if got := allowsLegacyFallback(probeErr, meta.HTTPStatus); got != tt.want {

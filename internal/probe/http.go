@@ -95,8 +95,8 @@ func cloneSecrets(source map[string]diag.Secret) map[string]diag.Secret {
 }
 
 func cloneURL(source *url.URL) *url.URL {
-	copy := *source
-	return &copy
+	clonedURL := *source
+	return &clonedURL
 }
 
 func originOf(target *url.URL) httpOrigin {
@@ -113,14 +113,14 @@ func originOf(target *url.URL) httpOrigin {
 }
 
 func (transport *secretRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
-	copy := request.Clone(request.Context())
-	copy.Header = request.Header.Clone()
-	if originOf(copy.URL) == transport.origin {
+	clonedRequest := request.Clone(request.Context())
+	clonedRequest.Header = request.Header.Clone()
+	if originOf(clonedRequest.URL) == transport.origin {
 		for name, value := range transport.headers {
-			copy.Header.Set(name, value.Reveal())
+			clonedRequest.Header.Set(name, value.Reveal())
 		}
 	}
-	return transport.base.RoundTrip(copy)
+	return transport.base.RoundTrip(clonedRequest)
 }
 
 type jsonRPCRequest struct {
@@ -140,6 +140,7 @@ func (h *httpCarrier) Call(ctx context.Context, request wireRequest) ([]byte, wi
 	if probeErr != nil {
 		return nil, meta, probeErr
 	}
+	defer func() { _ = response.Body.Close() }()
 	body, probeErr := h.readResponse(response, request.ID, stageForHTTPMethod(request.Method))
 	if probeErr != nil {
 		return nil, meta, probeErr
@@ -156,7 +157,7 @@ func (h *httpCarrier) Notify(ctx context.Context, method string, params json.Raw
 	if probeErr != nil {
 		return probeErr
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	// Notifications have no response envelope. Drain only within the same bound
 	// so a peer cannot turn notification acknowledgement into an unbounded read.
 	_, err = readBounded(response.Body, h.maxBytes)
@@ -233,7 +234,6 @@ func (h *httpCarrier) send(ctx context.Context, httpMethod, rpcMethod string, pa
 }
 
 func (h *httpCarrier) readResponse(response *http.Response, expectedID int64, stage Stage) ([]byte, *ProbeError) {
-	defer response.Body.Close()
 	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil {
 		return nil, &ProbeError{Kind: ErrorMalformed, Stage: stage, cause: err}
