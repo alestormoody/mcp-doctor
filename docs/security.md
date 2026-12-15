@@ -21,7 +21,40 @@ secrets such as tokens and API keys.
 - `validate --endpoints` opens a TCP connection to each remote host and port. For `https`
   and `wss`, it also completes a verified TLS handshake. It sends no request or credentials.
   Without `--endpoints`, validation opens no remote connection.
-- No MCP server is started.
+- `clients`, `servers` and `validate` never start an MCP server. `test` may start or contact
+  only an exact server selected on its command line, after the authority described below.
+
+## Protocol-test authority boundary
+
+`mcp-doctor test [--yes] [--timeout 30s] <client-id>:<server-name>...` rejects missing,
+unknown, duplicate, ambiguous, disabled, shadowed and unsupported selectors before probing.
+Without `--yes`, it prints a redacted target and asks immediately before each selected
+server is started or contacted. EOF, non-terminal input and CI fail closed. `--yes` is
+explicit authority only for the exact selectors named in that invocation; it is not
+authority to test every configured server.
+
+For stdio, the display includes the command but never arguments or environment values. For
+HTTP, it uses the same origin-only URL redaction as `servers`; paths, queries, fragments and
+user information remain hidden. Headers are also hidden. Results contain the negotiated
+protocol version, advertised capability names and first-page counts, never item content.
+
+After consent, configured arguments and environment are passed only to the selected stdio
+command, without a shell. Configured HTTP headers are sent only to the selected exact
+origin. Redirects are limited to three and must remain on that origin; normal TLS certificate
+and hostname verification applies. No standalone GET request is made.
+
+The probe negotiates modern `2026-07-28` `server/discover` or legacy
+`initialize`/`notifications/initialized`, then may request only the first page of
+`tools/list`, `resources/list` and `prompts/list` when the server advertises those
+capabilities. It never follows cursors, invokes tools, reads resources, gets prompts,
+subscribes, mutates server state or performs any other operation. The overall timeout is 30
+seconds by default; handshake/discovery stages are bounded to 10 seconds and each list stage
+to 5 seconds.
+
+Stdio cleanup owns the process tree. Unix starts a new process group, closes stdin, sends
+`TERM`, then sends `KILL` to the saved group. Windows rejects `.cmd` and `.bat`, creates the
+process suspended, assigns it to a kill-on-close Job Object, and only then resumes its initial
+thread. Cleanup failures are reported rather than silently ignored.
 
 ## Controls in place
 
@@ -40,5 +73,8 @@ secrets such as tokens and API keys.
 Planned, not implemented yet:
 
 - `scan` never starts MCP servers.
-- `test` asks for consent before starting a server or connecting to an endpoint.
 - Backups are written with `0600` permissions.
+
+Legacy HTTP/SSE transport and static audit are outside the current protocol-test scope.
+Machine-readable `scan` output belongs to M05; `test` currently produces human-readable
+results and registered findings.

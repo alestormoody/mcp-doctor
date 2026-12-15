@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mcp-doctor test [--yes] [--timeout 30s] <client-id>:<server-name>...`: a consent-gated protocol check for exact stdio and Streamable HTTP server selectors.
+- Modern MCP `server/discover` and legacy `initialize`/`notifications/initialized` negotiation, followed by bounded first-page listing for advertised tools, resources and prompts capabilities.
+- Protocol, authentication and process-cleanup finding codes (`MCP_PROT_001` through `MCP_PROT_006`, `MCP_AUTH_001` and `MCP_PROC_001`).
+- Cross-platform process-tree ownership: Unix process groups and Windows kill-on-close Job Objects assigned before the initial process thread resumes.
 - Dependency and environment checks in `mcp-doctor validate` for commands, known runtimes, executable permissions, working directories, referenced variables and `envFile` paths.
 - `mcp-doctor validate --endpoints`: opt-in TCP and verified TLS reachability checks that send no HTTP request or credentials.
 - Dependency finding codes:

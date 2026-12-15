@@ -1,6 +1,6 @@
 # Roadmap
 
-Milestones, in order. M00, M01, M02 and M03 are done; everything else is planned.
+Milestones, in order. M00 through M04 are done; everything else is planned.
 
 | Milestone | Goal | Status |
 | --------- | ---- | ------ |
@@ -8,7 +8,7 @@ Milestones, in order. M00, M01, M02 and M03 are done; everything else is planned
 | M01 Discovery | Read-only adapters for five AI clients and `mcp-doctor clients` | done |
 | M02 Parsing | JSON, JSONC and TOML into a normalized model that tracks where each value came from | done |
 | M03 Dependencies | Static checks for runtimes, environment variables, permissions, working directories and endpoints | done |
-| M04 Protocol | Consent-gated `test` over stdio and Streamable HTTP | planned |
+| M04 Protocol | Consent-gated `test` over stdio and Streamable HTTP | done |
 | M05 Diagnostic engine | Stable codes, human and JSON output, exit codes and `scan` | planned |
 | M06 Backup | Atomic writes, backup manifests, `backup` and `restore` | planned |
 | M07 Repair | Deterministic, consent-gated `fix` with diff, dry-run, re-validation and rollback | planned |
