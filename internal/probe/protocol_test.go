@@ -72,6 +72,7 @@ func TestProtocol_Envelope(t *testing.T) {
 		{"missing id", `{"jsonrpc":"2.0","result":{}}`, ErrorMalformed, nil},
 		{"wrong id", `{"jsonrpc":"2.0","id":2,"result":{}}`, ErrorMalformed, nil},
 		{"both result and error", `{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-32000,"message":"CANARY"}}`, ErrorMalformed, nil},
+		{"trailing value", `{"jsonrpc":"2.0","id":1,"result":{}} {}`, ErrorMalformed, nil},
 		{"rpc error", `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"CANARY","data":"CANARY"}}`, ErrorRPC, int64ptr(-32601)},
 	}
 	for _, tc := range tests {
@@ -92,6 +93,16 @@ func TestProtocol_Envelope(t *testing.T) {
 	_, _, err := decodeHandshake(EraLegacy, 1, []byte(strings.Repeat("x", 17)), 16)
 	if err == nil || err.Kind != ErrorMalformed {
 		t.Fatalf("oversized error = %+v", err)
+	}
+}
+
+func TestProtocol_Bounds(t *testing.T) {
+	body := []byte(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{}}}`)
+	if _, _, err := decodeHandshake(EraLegacy, 1, body, int64(len(body)-1)); err == nil || err.Kind != ErrorMalformed {
+		t.Fatalf("bounded handshake error = %+v", err)
+	}
+	if _, err := decodeList(EraLegacy, 1, MethodToolsList, []byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}`), 8); err == nil || err.Kind != ErrorMalformed {
+		t.Fatalf("bounded list error = %+v", err)
 	}
 }
 
@@ -127,6 +138,7 @@ func TestProtocol_List(t *testing.T) {
 		{"modern resources", MethodResourcesList, `{"jsonrpc":"2.0","id":4,"result":{"resources":[{"uri":"CANARY"}],"resultType":"complete","ttlMs":1000,"cacheScope":"private"}}`, EraModern, 1, false, ""},
 		{"wrong field", MethodPromptsList, `{"jsonrpc":"2.0","id":4,"result":{"tools":[]}}`, EraLegacy, 0, false, ErrorMalformed},
 		{"modern missing discriminator", MethodToolsList, `{"jsonrpc":"2.0","id":4,"result":{"tools":[],"ttlMs":1,"cacheScope":"private"}}`, EraModern, 0, false, ErrorMalformed},
+		{"cursor presence only", MethodToolsList, `{"jsonrpc":"2.0","id":4,"result":{"tools":[],"nextCursor":""}}`, EraLegacy, 0, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			outcome, err := decodeList(tc.era, 4, tc.method, []byte(tc.body), 4096)
@@ -165,6 +177,7 @@ func TestProtocol_Fallback(t *testing.T) {
 	}{
 		{"method not found", &ProbeError{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &methodNotFound}, 0, true},
 		{"clear HTTP legacy", &ProbeError{Kind: ErrorHandshake, Stage: StageDiscover}, 404, true},
+		{"other legacy HTTP client error", &ProbeError{Kind: ErrorHandshake, Stage: StageDiscover}, 400, true},
 		{"unsupported modern version", &ProbeError{Kind: ErrorRPC, Stage: StageDiscover, RPCCode: &unsupportedVersion}, 0, false},
 		{"auth", &ProbeError{Kind: ErrorAuth, Stage: StageDiscover}, 401, false},
 		{"forbidden", &ProbeError{Kind: ErrorAuth, Stage: StageDiscover}, 403, false},
